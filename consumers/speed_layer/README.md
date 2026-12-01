@@ -4,20 +4,24 @@ PySpark Structured Streaming job that computes real-time velocity features per X
 
 ## What it does
 
-Reads validated payment events from `xrpl.payments`, aggregates them into 10-minute windows per account, and writes the results to a JSON file sink (DynamoDB in production).
+Reads validated payment events from `xrpl.payments`, aggregates them into **sliding 10-minute windows** (1-minute slide) per account, and writes results to DynamoDB.
 
 **Output per row:**
 ```json
 {
-  "window": {"start": "2026-11-14T14:50:00.000Z", "end": "2026-11-14T15:00:00.000Z"},
-  "account": "rUjfTQpvBr6wsGGxMw6sRmRQGG76nvp8Ln",
+  "account_id": "rUjfTQpvBr6wsGGxMw6sRmRQGG76nvp8Ln",
+  "feature_set": "rt",
   "payment_count": 22,
-  "total_amount_xrp": 5519.53
+  "total_amount_xrp": "5519.53",
+  "window_start": "2026-11-14T14:50:00+00:00",
+  "window_end": "2026-11-14T15:00:00+00:00",
+  "expires_at": 1731603600
 }
 ```
 
 - `payment_count` — how many payments the account sent in the window
-- `total_amount_xrp` — total XRP moved; null for token-only payments
+- `total_amount_xrp` — total XRP moved; omitted for token-only payments (DynamoDB rejects null)
+- `expires_at` — Unix timestamp for DynamoDB TTL; items auto-delete after 2 hours
 
 ## Data flow
 
@@ -25,35 +29,54 @@ Reads validated payment events from `xrpl.payments`, aggregates them into 10-min
 xrpl.payments (Kafka)
     → parse: account, event_time (Timestamp), amount_xrp
     → withWatermark("event_time", "2 min")
-    → groupBy(10-min window, account)
+    → groupBy(sliding window 10 min / 1 min slide, account)
     → agg(count, sum)
-    → /tmp/speed_layer/features/
+    → DynamoDB features table  (partition: account_id, sort: "rt", TTL: now+2h)
 ```
+
+### Why sliding, not tumbling?
+
+A tumbling window would wait the full 10 minutes before emitting. With a **sliding** window (10 min size, 1 min slide), each event falls into 10 overlapping windows — the earliest closes ~1 min after the event. Combined with the 2-min watermark, detection latency is **~3 minutes** instead of ~12.
 
 ## Run
 
 Start the stack first if not already up:
 ```bash
-docker compose -f docker/docker-compose.yml -f docker/docker-compose.spark.yml up -d
+make up
 ```
 
 Submit the job:
 ```bash
-docker exec xrpl-spark-master mkdir -p /tmp/.ivy2/cache && docker exec xrpl-spark-master /opt/spark/bin/spark-submit --master spark://spark-master:7077 --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.0 --conf spark.jars.ivy=/tmp/.ivy2 /opt/spark/jobs/job.py
+make speed-layer
 ```
 
-Output lands in `data/speed_layer/features/` on the host (mounted from `/tmp/speed_layer/features/` inside the container).
+This runs `bash consumers/speed_layer/submit.sh`, which:
+1. Passes AWS credentials from `.env` into the container via `docker exec -e`
+2. Runs `spark-submit` with the Kafka connector via `--packages`
+
+`job.py` is available inside the container at `/opt/spark/jobs/job.py` via the volume mount in `docker-compose.spark.yml` (`consumers/speed_layer → /opt/spark/jobs`).
+
+## DynamoDB table
+
+Partition key: `account_id` (string)  
+Sort key: `feature_set` (string, always `"rt"`)  
+TTL attribute: `expires_at`
+
+Create the table (idempotent):
+```bash
+make setup-dynamodb
+```
 
 ## Production swap
 
 | What | Dev | Production |
 |---|---|---|
-| Sink | JSON file (`/tmp/speed_layer/features/`) | DynamoDB `account_features`, sort key `rt`, TTL 2h |
+| DynamoDB endpoint | LocalStack or real AWS via `.env` | IAM role on EMR — remove `endpoint_url` and credential env vars |
 | Kafka bootstrap | `kafka:29092` | MSK broker endpoint |
-| Output/checkpoint paths | `/tmp/...` | `s3://...` |
+| Checkpoint path | `/tmp/speed_layer/checkpoints/` | `s3://...` |
 | `startingOffsets` | `earliest` | `latest` |
 | `MAX_BATCHES` cap | 20 | remove — use `.awaitTermination()` |
 
 ## Concepts
 
-Watermark, event_time vs received_at, windowing → **Notion: XRPL Study Log**
+Watermark, event_time vs received_at, sliding vs tumbling windows → **Notion: XRPL Study Log**
