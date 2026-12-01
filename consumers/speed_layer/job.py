@@ -1,17 +1,18 @@
 """Speed layer — PySpark Structured Streaming job.
 
-Reads validated payment envelopes from xrpl.payments, computes 10-minute
+Reads validated payment envelopes from xrpl.payments, computes sliding 10-minute
 velocity features per account (payment_count, total_amount_xrp), and writes
-results to two sinks in parallel:
-  - DynamoDB (features table, eu-north-1) — serving store for the decision engine
+results to DynamoDB.
 
-Concepts (watermark, event_time vs received_at, windowing) → Notion: XRPL Study Log
+Sliding window (10 min size, 1 min slide): each event falls into 10 overlapping
+windows. The earliest window closes ~1 min after the event + 2 min watermark = ~3 min
+detection latency. A tumbling window would wait the full 10 min.
 
 Data flow:
     xrpl.payments (Kafka)
         → parse: account, event_time (Timestamp), amount_xrp
         → withWatermark("event_time", "2 min")
-        → groupBy(10-min window, account)
+        → groupBy(sliding window 10min/1min, account)
         → agg(count, sum)
         → DynamoDB features table  (partition: account_id, sort: "rt", TTL: now+2h)
 
@@ -40,6 +41,7 @@ TOPIC = "xrpl.payments"
 SPARK_MASTER = "spark://spark-master:7077"
 CHECKPOINT_PATH_DYNAMO = "/tmp/speed_layer/checkpoints/features_dynamo"
 WINDOW_DURATION = "10 minutes"
+SLIDE_DURATION = "1 minute"   # slide every 1 min → first window closes 1 min after event
 WATERMARK_DELAY = "2 minutes"
 FEATURE_SET = "rt"
 TTL_HOURS = 2
@@ -141,11 +143,13 @@ def parse_payments(raw):
 
 
 def compute_velocity_features(payments):
-    """Aggregate payments into 10-minute per-account velocity features.
+    """Aggregate payments into sliding 10-minute per-account velocity features.
 
     - withWatermark before groupBy: Spark requires this order.
-    - window() slices event_time into 10-min buckets; each event falls into
-      exactly one bucket based on when it happened on the ledger.
+    - Sliding window: each event falls into 10 overlapping windows (one per
+      minute of overlap). The earliest window containing an event closes just
+      1 minute after it, so detection latency is ~1 min + 2 min watermark = ~3 min.
+      A tumbling window would wait the full 10 min before emitting.
     - spark_sum alias avoids shadowing Python's built-in sum.
 
     Output row: { window: {start, end}, account, payment_count, total_amount_xrp }
@@ -153,7 +157,7 @@ def compute_velocity_features(payments):
     return (
         payments.withWatermark("event_time", WATERMARK_DELAY)
         .groupBy(
-            window(col("event_time"), WINDOW_DURATION),
+            window(col("event_time"), WINDOW_DURATION, SLIDE_DURATION),
             col("account"),
         )
         .agg(
