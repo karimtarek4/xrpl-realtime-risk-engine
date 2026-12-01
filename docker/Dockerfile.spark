@@ -1,0 +1,8 @@
+FROM apache/spark:3.5.0
+
+# Bake in Python dependencies so spark-submit doesn't pip-install on every run.
+# boto3 and python-dotenv are runtime imports in job.py — they must be present
+# before the Python interpreter starts, not resolved at submit time.
+USER root
+RUN pip install --no-cache-dir boto3==1.34.0 python-dotenv==1.0.0
+USER spark

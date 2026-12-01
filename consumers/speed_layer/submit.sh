@@ -14,13 +14,8 @@ IVY_DIR="/tmp/.ivy2"
 
 docker exec "$CONTAINER" mkdir -p "$IVY_DIR/cache"
 
-# Install Python dependencies inside the container if not already present.
-# boto3 and python-dotenv are not in the base Spark image.
-docker exec -e HOME=/tmp "$CONTAINER" pip install --quiet --user boto3 python-dotenv
-
 docker exec \
   -e HOME=/tmp \
-  -e PYTHONPATH=/tmp/.local/lib/python3.8/site-packages \
   -e AWS_ACCESS_KEY_ID="${AWS_ACCESS_KEY_ID}" \
   -e AWS_SECRET_ACCESS_KEY="${AWS_SECRET_ACCESS_KEY}" \
   -e AWS_REGION="${AWS_REGION}" \
