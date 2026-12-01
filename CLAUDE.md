@@ -20,14 +20,8 @@ When writing code, walk through the engineering judgment behind it — not just 
 it does, but why this pattern, what breaks in prod if done differently, non-obvious
 tradeoffs. Skip basics, focus on decisions.
 
-### Don't update Notion unless asked
-Study log and notes go to Notion only when the user explicitly says to update it.
-
-## Stack
-- **Kafka** — `xrpl.payments` topic, Docker (`docker/docker-compose.yml`)
-- **PySpark 3.5** — Structured Streaming speed layer, Docker Spark cluster (`docker/docker-compose.spark.yml`)
-- **DynamoDB** — `features` table, `eu-north-1`, partition key `account_id` / sort key `feature_set`
-- **Python 3.12** — virtualenv via `uv`, dependencies in `requirements-dev.txt`
+## Task tracking
+TODOs are tracked in Notion: https://app.notion.com/p/XLRP-TODO-423f9a1d143180399840ef5bc9dfddff
 
 ## Commands
 ```
