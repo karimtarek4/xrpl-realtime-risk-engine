@@ -20,8 +20,12 @@ When writing code, walk through the engineering judgment behind it — not just 
 it does, but why this pattern, what breaks in prod if done differently, non-obvious
 tradeoffs. Skip basics, focus on decisions.
 
-## Task tracking
-TODOs are tracked in Notion: https://app.notion.com/p/XLRP-TODO-423f9a1d143180399840ef5bc9dfddff
+## Notion
+- **TODOs:** https://app.notion.com/p/XLRP-TODO-423f9a1d143180399840ef5bc9dfddff
+- **Concepts:** https://app.notion.com/p/XLRP-Concepts-Study-41bf9a1d143180faa5f0e8d948810c08
+- **Problems faced:** https://app.notion.com/p/XLRP-Problems-Faced-425f9a1d1431811bbca4dc2889b1469f
+
+Never update any of these without explicit approval.
 
 ## Commands
 ```
