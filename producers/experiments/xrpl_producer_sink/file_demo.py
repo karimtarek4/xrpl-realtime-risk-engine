@@ -20,7 +20,7 @@ async def demo_with_file(input_file: str, output_file: str = "sink_output.jsonl"
 
     # Load messages from file
     messages = []
-    with open(input_file) as f:
+    with open(input_file) as f:  # noqa: ASYNC230
         for line in f:
             if line.strip():
                 messages.append(json.loads(line))
@@ -38,11 +38,11 @@ async def demo_with_file(input_file: str, output_file: str = "sink_output.jsonl"
                 event_id = envelope["event_id"]
                 ledger = envelope["ledger_index"]
                 print(f"✓ {event_id:64} (ledger {ledger})")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 print(f"✗ Failed to envelope: {e}")
 
     # Show output summary
-    with open(output_file) as f:
+    with open(output_file) as f:  # noqa: ASYNC230
         output_lines = f.readlines()
 
     print(f"\n✅ Wrote {len(output_lines)} enveloped messages")

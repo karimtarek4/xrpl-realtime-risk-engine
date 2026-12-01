@@ -83,8 +83,7 @@ def _normalise_amount(payload: dict[str, Any]):
         except ValueError:
             return None
 
-    if isinstance(raw, dict):
-        if {"currency", "issuer", "value"} <= raw.keys():
-            return (None, raw)
+    if isinstance(raw, dict) and {"currency", "issuer", "value"} <= raw.keys():
+        return (None, raw)
 
     return None

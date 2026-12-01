@@ -64,7 +64,7 @@ async def test_yields_messages_from_successful_stream(monkeypatch):
         {"type": "transaction", "hash": "tx1"},
         {"type": "ledgerClosed", "ledger_index": 1},
     ]
-    mock_stream, fake = fake_stream(messages)
+    mock_stream, _fake = fake_stream(messages)
     monkeypatch.setattr(
         "producers.xrpl_producer.supervisor.stream_messages", mock_stream
     )
@@ -105,12 +105,11 @@ async def test_reconnects_after_disconnect(monkeypatch):
 async def test_backoff_increases_on_repeated_disconnects(monkeypatch):
     """Each disconnect should wait longer before retry."""
     messages = [{"type": "transaction", "hash": "tx1"}]
-    mock_stream, fake = fake_stream(messages, fail_count=2)
+    mock_stream, _fake = fake_stream(messages, fail_count=2)
     monkeypatch.setattr(
         "producers.xrpl_producer.supervisor.stream_messages", mock_stream
     )
 
-    start = asyncio.get_event_loop().time()
     waits = []
 
     # Instrument asyncio.sleep to record wait times

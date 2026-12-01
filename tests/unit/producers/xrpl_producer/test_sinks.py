@@ -46,7 +46,7 @@ async def test_filesystem_sink_writes_json_lines():
         await sink.send(envelope)
 
     # Read and verify
-    with open(temp_path) as f:
+    with open(temp_path) as f:  # noqa: ASYNC230
         lines = f.readlines()
 
     assert len(lines) == 2

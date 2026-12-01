@@ -52,7 +52,7 @@ class FileSystemSink(MessageSink):
     async def __aenter__(self):
         """Open file on entry."""
         if self.file_path:
-            self.file = open(self.file_path, "a")
+            self.file = open(self.file_path, "a")  # noqa: ASYNC230 SIM115
         return self
 
     async def __aexit__(self, *args):
