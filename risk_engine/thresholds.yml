@@ -1,0 +1,30 @@
+version: "1"
+
+# Thresholds derived from xrpl.payments distribution analysis (75k messages).
+# Source: data/speed_layer/analysis/distributions.txt
+# Window: 10 minutes (tumbling, per account)
+#
+# medium = p95, high = p99 of each feature across all (account, window) rows.
+
+features:
+  payment_count:
+    medium: 14      # p95
+    high: 59        # p99
+  total_amount_xrp:
+    medium: 7929    # p95
+    high: 74056     # p99
+  unique_destinations:
+    medium: 8       # p95
+    high: 30        # p99
+
+# Each feature that hits medium adds 1 point; high adds 2 points.
+# Max possible score: 6 (all three features above high threshold).
+scoring:
+  medium_hit: 1
+  high_hit: 2
+
+# Score bands → risk level.
+risk_levels:
+  medium: 1     # score >= 1
+  high: 3       # score >= 3
+  critical: 5   # score >= 5

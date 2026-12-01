@@ -1,4 +1,5 @@
 ruff
+pyyaml
 pytest
 pytest-asyncio
 pyspark==3.5.0

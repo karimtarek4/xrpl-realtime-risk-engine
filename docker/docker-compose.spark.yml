@@ -16,6 +16,7 @@ services:
     volumes:
       - ../consumers/speed_layer:/opt/spark/jobs
       - ../analysis:/opt/spark/analysis
+      - ../risk_engine:/opt/spark/risk_engine
       - ../data/speed_layer:/tmp/speed_layer
     networks:
       - xrpl-net
@@ -33,6 +34,7 @@ services:
     depends_on:
       - spark-master
     volumes:
+      - ../risk_engine:/opt/spark/risk_engine
       - ../data/speed_layer:/tmp/speed_layer
     networks:
       - xrpl-net

@@ -24,6 +24,7 @@ CHECKPOINT_PATH with s3:// paths, startingOffsets with "latest". No logic change
 """
 
 import os
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -34,7 +35,15 @@ from pyspark.sql.functions import col, count, get_json_object, window
 from pyspark.sql.functions import sum as spark_sum
 from pyspark.sql.types import DoubleType, TimestampType
 
+# risk_engine is mounted at /opt/spark/risk_engine inside the container.
+# Adding /opt/spark to sys.path makes `from risk_engine.scorer import ...` resolve.
+sys.path.insert(0, "/opt/spark")
+from risk_engine.scorer import load_thresholds, score  # noqa: E402
+
 load_dotenv()
+
+# Loaded once at startup — avoids re-reading the file on every micro-batch.
+THRESHOLDS = load_thresholds()
 
 KAFKA_BOOTSTRAP = "kafka:29092"
 TOPIC = "xrpl.payments"
@@ -106,6 +115,12 @@ def write_to_dynamo(batch_df, batch_id):
 
     with table.batch_writer() as batch:
         for row in rows:
+            features = {
+                "payment_count": row["payment_count"],
+                "total_amount_xrp": row["total_amount_xrp"],
+            }
+            risk = score(features, THRESHOLDS)
+
             item = {
                 "account_id": row["account"],
                 "feature_set": FEATURE_SET,
@@ -113,6 +128,9 @@ def write_to_dynamo(batch_df, batch_id):
                 "window_start": row["window"]["start"].isoformat(),
                 "window_end": row["window"]["end"].isoformat(),
                 "expires_at": expires_at,
+                "risk_score": risk["risk_score"],
+                "risk_level": risk["risk_level"],
+                "risk_reasons": risk["risk_reasons"],
             }
             # total_amount_xrp is null for token-only accounts — omit rather
             # than storing None, which DynamoDB rejects.
