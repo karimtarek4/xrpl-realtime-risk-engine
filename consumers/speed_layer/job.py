@@ -19,13 +19,12 @@ Data flow:
 Submit:
     bash consumers/speed_layer/submit.sh   (or: make speed-layer)
 
-Production swap: replace KAFKA_BOOTSTRAP with MSK endpoint, OUTPUT_PATH /
-CHECKPOINT_PATH with s3:// paths, startingOffsets with "latest". No logic changes.
+Production swap: replace KAFKA_BOOTSTRAP with MSK endpoint,
+CHECKPOINT_PATH with s3:// path, startingOffsets with "latest". No logic changes.
 """
 
 import os
 import sys
-import time
 from datetime import datetime, timedelta, timezone
 
 import boto3
@@ -54,9 +53,6 @@ SLIDE_DURATION = "1 minute"   # slide every 1 min → first window closes 1 min 
 WATERMARK_DELAY = "2 minutes"
 FEATURE_SET = "rt"
 TTL_HOURS = 2
-
-# Dev only — stop after N micro-batches so the job exits without being killed.
-MAX_BATCHES = 20
 
 
 def build_spark() -> SparkSession:
@@ -211,14 +207,7 @@ def run():
         .start()
     )
 
-    seen_batches: set[int] = set()
-    while dynamo_query.isActive:
-        for p in dynamo_query.recentProgress:
-            seen_batches.add(p["batchId"])
-        if len(seen_batches) >= MAX_BATCHES:
-            dynamo_query.stop()
-            break
-        time.sleep(1)
+    dynamo_query.awaitTermination()
 
 
 if __name__ == "__main__":

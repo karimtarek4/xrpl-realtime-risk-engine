@@ -1,10 +1,10 @@
 # Speed Layer
 
-PySpark Structured Streaming job that computes real-time velocity features per XRPL account.
+PySpark Structured Streaming job that computes real-time velocity features and risk scores per XRPL account.
 
 ## What it does
 
-Reads validated payment events from `xrpl.payments`, aggregates them into **sliding 10-minute windows** (1-minute slide) per account, and writes results to DynamoDB.
+Reads validated payment events from `xrpl.payments`, aggregates them into **sliding 10-minute windows** (1-minute slide) per account, scores each account against risk thresholds, and writes results to DynamoDB.
 
 **Output per row:**
 ```json
@@ -15,13 +15,16 @@ Reads validated payment events from `xrpl.payments`, aggregates them into **slid
   "total_amount_xrp": "5519.53",
   "window_start": "2026-11-14T14:50:00+00:00",
   "window_end": "2026-11-14T15:00:00+00:00",
-  "expires_at": 1731603600
+  "expires_at": 1731603600,
+  "risk_score": 2,
+  "risk_level": "medium",
+  "risk_reasons": ["payment_count 22 > medium threshold 14"]
 }
 ```
 
-- `payment_count` — how many payments the account sent in the window
-- `total_amount_xrp` — total XRP moved; omitted for token-only payments (DynamoDB rejects null)
-- `expires_at` — Unix timestamp for DynamoDB TTL; items auto-delete after 2 hours
+- `payment_count` / `total_amount_xrp` — velocity features for the window
+- `risk_score`, `risk_level`, `risk_reasons` — output of `risk_engine/scorer.py`
+- `expires_at` — DynamoDB TTL; items auto-delete after 2 hours
 
 ## Data flow
 
@@ -31,6 +34,7 @@ xrpl.payments (Kafka)
     → withWatermark("event_time", "2 min")
     → groupBy(sliding window 10 min / 1 min slide, account)
     → agg(count, sum)
+    → score(features, thresholds) → risk_score, risk_level, risk_reasons
     → DynamoDB features table  (partition: account_id, sort: "rt", TTL: now+2h)
 ```
 
@@ -50,11 +54,7 @@ Submit the job:
 make speed-layer
 ```
 
-This runs `bash consumers/speed_layer/submit.sh`, which:
-1. Passes AWS credentials from `.env` into the container via `docker exec -e`
-2. Runs `spark-submit` with the Kafka connector via `--packages`
-
-`job.py` is available inside the container at `/opt/spark/jobs/job.py` via the volume mount in `docker-compose.spark.yml` (`consumers/speed_layer → /opt/spark/jobs`).
+The job runs indefinitely (`awaitTermination()`). Stop it by killing the process or stopping the container.
 
 ## DynamoDB table
 
@@ -71,12 +71,7 @@ make setup-dynamodb
 
 | What | Dev | Production |
 |---|---|---|
-| DynamoDB endpoint | LocalStack or real AWS via `.env` | IAM role on EMR — remove `endpoint_url` and credential env vars |
+| DynamoDB credentials | `.env` file | IAM role on EMR |
 | Kafka bootstrap | `kafka:29092` | MSK broker endpoint |
 | Checkpoint path | `/tmp/speed_layer/checkpoints/` | `s3://...` |
 | `startingOffsets` | `earliest` | `latest` |
-| `MAX_BATCHES` cap | 20 | remove — use `.awaitTermination()` |
-
-## Concepts
-
-Watermark, event_time vs received_at, sliding vs tumbling windows → **Notion: XRPL Study Log**

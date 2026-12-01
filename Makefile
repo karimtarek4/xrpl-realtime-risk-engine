@@ -25,6 +25,9 @@ validator:
 speed-layer:
 	set -a && . ./.env && set +a && bash consumers/speed_layer/submit.sh
 
+alerter:
+	set -a && . ./.env && set +a && python -m risk_engine.alerter
+
 explore:
 	bash analysis/submit_explore.sh
 
@@ -61,6 +64,7 @@ help:
 	@echo "  make validator    Run validator consumer"
 	@echo "  make speed-layer  Submit PySpark speed layer job"
 	@echo "  make explore      Run payments distribution analysis"
+	@echo "  make alerter      Run risk alerter (scans DynamoDB, publishes to xrpl.alerts)"
 	@echo ""
 	@echo "  make kafka-read   Tail xrpl.payments topic from beginning"
 	@echo ""
