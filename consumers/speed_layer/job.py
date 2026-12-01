@@ -24,7 +24,7 @@ CHECKPOINT_PATH with s3:// paths, startingOffsets with "latest". No logic change
 
 import os
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import boto3
 from dotenv import load_dotenv
@@ -84,7 +84,7 @@ def write_to_dynamo(batch_df, batch_id):
     """
     table = get_dynamo_table()
     expires_at = int(
-        (datetime.now(UTC) + timedelta(hours=TTL_HOURS)).timestamp()
+        (datetime.now(timezone.utc) + timedelta(hours=TTL_HOURS)).timestamp()
     )
 
     # batch_df is a regular (non-streaming) DataFrame inside foreachBatch.

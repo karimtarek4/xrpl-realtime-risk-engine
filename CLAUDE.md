@@ -50,6 +50,9 @@ Reference them when making design decisions or reviewing code.
 
 Never update any of these without explicit approval.
 
+## Git
+Never `git commit`, `git push`, or `git pull` unless explicitly told to.
+
 ## Commands
 ```
 make up              # Start Kafka + Spark

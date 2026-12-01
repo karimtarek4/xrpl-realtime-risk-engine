@@ -23,5 +23,5 @@ docker exec \
   /opt/spark/bin/spark-submit \
   --master "$SPARK_MASTER" \
   --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.0 \
-  --conf spark.jars.ivy="$IVY_DIR" \
+  --conf spark.jars.ivy=/tmp/.ivy2 \
   "$JOB_PATH"
