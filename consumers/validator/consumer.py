@@ -3,7 +3,7 @@
 import asyncio
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
 
@@ -17,7 +17,7 @@ TOPIC_DLQ = "xrpl.dlq"
 
 
 def _now_utc() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
 def _build_payment(valid: ValidPayment) -> dict:
@@ -46,7 +46,7 @@ async def run(bootstrap_servers: str = "localhost:9092", group_id: str = "valida
         group_id=group_id,
         value_deserializer=lambda v: json.loads(v.decode()),
         auto_offset_reset="earliest",
-        enable_auto_commit=True,
+        enable_auto_commit=False,
     )
     producer = AIOKafkaProducer(
         bootstrap_servers=bootstrap_servers,
@@ -92,6 +92,12 @@ async def run(bootstrap_servers: str = "localhost:9092", group_id: str = "valida
                 log.debug(
                     "Routed %s → %s (%s)", event_id, TOPIC_DLQ, result.reason_code
                 )
+
+            # Flush ensures the message is acked by the broker before we commit.
+            # Commit only after flush — crash between send and flush re-reads the
+            # same event on restart (at-least-once), never silently drops it.
+            await producer.flush()
+            await consumer.commit()
 
     finally:
         await consumer.stop()

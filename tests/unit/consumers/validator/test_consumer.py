@@ -93,11 +93,13 @@ def _make_kafka_mocks():
     consumer = MagicMock()
     consumer.start = AsyncMock()
     consumer.stop = AsyncMock()
+    consumer.commit = AsyncMock()
 
     producer = MagicMock()
     producer.start = AsyncMock()
     producer.stop = AsyncMock()
     producer.send = AsyncMock()
+    producer.flush = AsyncMock()
 
     return consumer, producer
 
@@ -138,6 +140,8 @@ async def test_run_routes_valid_payment_to_payments_topic():
     args, kwargs = producer.send.call_args
     assert args[0] == "xrpl.payments"
     assert kwargs["key"] == "rA"
+    producer.flush.assert_awaited_once()
+    consumer.commit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -161,6 +165,8 @@ async def test_run_routes_invalid_payment_to_dlq():
     assert args[0] == "xrpl.dlq"
     assert kwargs["key"] == "tx2"
     assert kwargs["headers"] == [("reason_code", b"not_payment")]
+    producer.flush.assert_awaited_once()
+    consumer.commit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
