@@ -20,6 +20,29 @@ When writing code, walk through the engineering judgment behind it — not just 
 it does, but why this pattern, what breaks in prod if done differently, non-obvious
 tradeoffs. Skip basics, focus on decisions.
 
+## Mentor notes
+
+These are the engineering principles to reinforce throughout the project.
+Reference them when making design decisions or reviewing code.
+
+- **Start from the business flow, then the data flow, then the high-level design, and only then the code.**
+- **Design for failure:** assume every component, network and dependency can go down.
+- **At every step, ask:** "What's the worst case, and what happens to the data?"
+- **Never lose data:** acknowledge or commit only after the output is durably stored.
+- **Keep no critical state in local memory;** use durable, shared storage.
+- **Give every record a unique ID and make writes idempotent,** so retries and duplicates are safe.
+- **Plan for missing and bad data** with backfill, data quality checks, monitoring and alerting.
+- **Separate buffers, long-term storage and serving;** each has its own retention.
+- **Define retention, archival and recovery** for every data store.
+- **Be cost-aware:** every choice has a price, so know it.
+- **Every tool and every parameter needs a reason:** why this one, the alternatives, the trade-offs.
+- **Match latency to the business need:** if it must react in real time, don't wait for batches to close.
+- **Deploy early** and get one thing working end to end before polishing.
+- **No dev shortcuts in production code;** keep dev settings behind config.
+- **Keep docs and architecture diagrams in sync with the code.**
+- **Know the internals of what you use** (e.g. partitions, replication, consistency), because interviewers dig there.
+- **Log the problems you hit, how you fixed them and what you learned;** they're your best interview stories.
+
 ## Notion
 - **TODOs:** https://app.notion.com/p/XLRP-TODO-423f9a1d143180399840ef5bc9dfddff
 - **Concepts:** https://app.notion.com/p/XLRP-Concepts-Study-41bf9a1d143180faa5f0e8d948810c08
