@@ -25,6 +25,9 @@ validator:
 speed-layer:
 	set -a && . ./.env && set +a && bash consumers/speed_layer/submit.sh
 
+explore:
+	bash analysis/submit_explore.sh
+
 # ── Tests ─────────────────────────────────────────────────────────────────────
 
 test:
@@ -57,6 +60,7 @@ help:
 	@echo "  make producer     Run XRPL → Kafka producer"
 	@echo "  make validator    Run validator consumer"
 	@echo "  make speed-layer  Submit PySpark speed layer job"
+	@echo "  make explore      Run payments distribution analysis"
 	@echo ""
 	@echo "  make kafka-read   Tail xrpl.payments topic from beginning"
 	@echo ""

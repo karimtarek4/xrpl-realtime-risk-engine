@@ -50,6 +50,11 @@ Reference them when making design decisions or reviewing code.
 
 Never update any of these without explicit approval.
 
+## READMEs
+Keep READMEs short and purposeful. State what the component does, why, and how to run it.
+No tutorials, no restating what the code already says, no padded sections.
+The analysis/README.md is the reference example for the right tone and length.
+
 ## Git
 Never `git commit`, `git push`, or `git pull` unless explicitly told to.
 

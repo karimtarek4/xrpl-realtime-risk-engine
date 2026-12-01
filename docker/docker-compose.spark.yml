@@ -15,6 +15,7 @@ services:
       - "7077:7077"   # spark-submit connect here
     volumes:
       - ../consumers/speed_layer:/opt/spark/jobs
+      - ../analysis:/opt/spark/analysis
       - ../data/speed_layer:/tmp/speed_layer
     networks:
       - xrpl-net
