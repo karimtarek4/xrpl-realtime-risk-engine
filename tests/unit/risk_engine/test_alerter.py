@@ -7,7 +7,7 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from risk_engine.alerter import _build_alert, _mark_alerted, _run_once, _scan_critical
+from risk_engine.alerter import _build_alert, _mark_alerted, _run_once, _scan_unalerted
 
 REGION = "eu-north-1"
 
@@ -66,33 +66,44 @@ def _make_producer():
 
 
 @mock_aws
-def test_scan_critical_returns_unalerted_critical_items():
+def test_scan_unalerted_returns_matching_level():
     table = _make_table()
     table.put_item(Item=_item("rABC", risk_level="critical", alerted=False))
     table.put_item(Item=_item("rDEF", risk_level="critical", alerted=False))
 
-    result = _scan_critical(table)
+    result = _scan_unalerted(table, "critical")
     assert len(result) == 2
 
 
 @mock_aws
-def test_scan_critical_skips_already_alerted():
+def test_scan_unalerted_skips_already_alerted():
     table = _make_table()
     table.put_item(Item=_item("rABC", risk_level="critical", alerted=True))
 
-    result = _scan_critical(table)
+    result = _scan_unalerted(table, "critical")
     assert result == []
 
 
 @mock_aws
-def test_scan_critical_skips_non_critical():
+def test_scan_unalerted_skips_other_levels():
     table = _make_table()
     table.put_item(Item=_item("rABC", risk_level="high", alerted=False))
     table.put_item(Item=_item("rDEF", risk_level="medium", alerted=False))
     table.put_item(Item=_item("rGHI", risk_level="low", alerted=False))
 
-    result = _scan_critical(table)
+    result = _scan_unalerted(table, "critical")
     assert result == []
+
+
+@mock_aws
+def test_scan_unalerted_works_for_medium_level():
+    table = _make_table()
+    table.put_item(Item=_item("rABC", risk_level="medium", alerted=False))
+    table.put_item(Item=_item("rDEF", risk_level="critical", alerted=False))
+
+    result = _scan_unalerted(table, "medium")
+    assert len(result) == 1
+    assert result[0]["account_id"] == "rABC"
 
 
 # ---------------------------------------------------------------------------

@@ -29,6 +29,7 @@ log = logging.getLogger(__name__)
 
 TOPIC_ALERTS = "xrpl.alerts"
 SCAN_INTERVAL = 60
+MIN_RISK_LEVEL = os.getenv("ALERT_RISK_LEVEL", "critical")
 
 
 def _now_utc() -> str:
@@ -45,10 +46,10 @@ def _get_features_table():
     return dynamodb.Table("features")
 
 
-def _scan_critical(table) -> list:
-    """Return all critical items that have not yet been alerted."""
+def _scan_unalerted(table, risk_level: str) -> list:
+    """Return all items at the given risk level that have not yet been alerted."""
     result = table.scan(
-        FilterExpression=Attr("risk_level").eq("critical") & Attr("alerted_at").not_exists()
+        FilterExpression=Attr("risk_level").eq(risk_level) & Attr("alerted_at").not_exists()
     )
     return result["Items"]
 
@@ -78,9 +79,9 @@ def _mark_alerted(table, account_id: str, feature_set: str, alerted_at: str) -> 
     )
 
 
-async def _run_once(table, producer) -> int:
+async def _run_once(table, producer, risk_level: str = MIN_RISK_LEVEL) -> int:
     """Scan, publish, mark. Returns the number of alerts sent."""
-    items = _scan_critical(table)
+    items = _scan_unalerted(table, risk_level)
     if not items:
         return 0
 
@@ -95,7 +96,7 @@ async def _run_once(table, producer) -> int:
     return len(items)
 
 
-async def run(bootstrap_servers: str = "localhost:9092"):
+async def run(bootstrap_servers: str = "localhost:9092", risk_level: str = MIN_RISK_LEVEL):
     table = _get_features_table()
     producer = AIOKafkaProducer(
         bootstrap_servers=bootstrap_servers,
@@ -104,11 +105,11 @@ async def run(bootstrap_servers: str = "localhost:9092"):
     )
 
     await producer.start()
-    log.info("Alerter started. Scanning every %ds.", SCAN_INTERVAL)
+    log.info("Alerter started. Scanning every %ds for risk_level=%s.", SCAN_INTERVAL, risk_level)
 
     try:
         while True:
-            count = await _run_once(table, producer)
+            count = await _run_once(table, producer, risk_level)
             if count:
                 log.info("Sent %d alert(s) this cycle.", count)
             await asyncio.sleep(SCAN_INTERVAL)
