@@ -1,4 +1,4 @@
-.PHONY: help kafka spark producer validator speed-layer kafka-read stop test test-dynamodb
+.PHONY: help kafka spark producer validator speed-layer kafka-read stop test setup-dynamodb test-dynamodb
 
 # ── Infrastructure ────────────────────────────────────────────────────────────
 
@@ -29,6 +29,9 @@ speed-layer:
 
 test:
 	pytest
+
+setup-dynamodb:
+	python scripts/setup_dynamodb.py
 
 test-dynamodb:
 	python scripts/test_dynamodb.py

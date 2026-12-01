@@ -1,9 +1,8 @@
-"""Test DynamoDB connection and verify the account_features table exists.
+"""Test DynamoDB connection and verify all expected tables exist.
 
-Reads credentials from .env (never committed to git).
+Does NOT create tables — run setup_dynamodb.py first.
 Run via: make test-dynamodb
 """
-
 import os
 import sys
 
@@ -13,69 +12,42 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-TABLE_NAME = "features"
+EXPECTED_TABLES = ["features", "dedup"]
 
 
-def get_client():
+def get_resource():
     return boto3.resource(
         "dynamodb",
-        region_name=os.getenv("AWS_REGION", "us-east-1"),
+        region_name=os.getenv("AWS_REGION", "eu-north-1"),
         aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
         aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
     )
 
 
-def test_connection(dynamodb):
-    """List tables to verify credentials and connectivity."""
-    client = dynamodb.meta.client
-    response = client.list_tables()
-    tables = response.get("TableNames", [])
-    print(f"✓ Connected to DynamoDB — tables found: {tables or '(none yet)'}")
-    return tables
-
-
-def test_table(dynamodb, tables):
-    """Check if account_features table exists, create it if not."""
-    if TABLE_NAME in tables:
-        table = dynamodb.Table(TABLE_NAME)
-        table.load()
-        print(f"✓ Table '{TABLE_NAME}' exists — status: {table.table_status}")
-        return
-
-    print(f"  Table '{TABLE_NAME}' not found — creating...")
-    table = dynamodb.create_table(
-        TableName=TABLE_NAME,
-        KeySchema=[
-            {"AttributeName": "account_id", "KeyType": "HASH"},  # partition key
-            {
-                "AttributeName": "feature_set",
-                "KeyType": "RANGE",
-            },  # sort key: "rt" | "batch"
-        ],
-        AttributeDefinitions=[
-            {"AttributeName": "account_id", "AttributeType": "S"},
-            {"AttributeName": "feature_set", "AttributeType": "S"},
-        ],
-        BillingMode="PAY_PER_REQUEST",  # no capacity planning needed for dev/demo
-        # TTL is enabled separately via update_time_to_live after creation
-    )
-    table.wait_until_exists()
-
-    # Enable TTL on expires_at so DynamoDB auto-deletes stale features
-    dynamodb.meta.client.update_time_to_live(
-        TableName=TABLE_NAME,
-        TimeToLiveSpecification={"Enabled": True, "AttributeName": "expires_at"},
-    )
-    print(f"✓ Table '{TABLE_NAME}' created with TTL on 'expires_at'")
-
-
 def main():
     print("\nTesting DynamoDB connection...")
     try:
-        dynamodb = get_client()
-        tables = test_connection(dynamodb)
-        test_table(dynamodb, tables)
+        dynamodb = get_resource()
+        client = dynamodb.meta.client
+
+        existing = client.list_tables()["TableNames"]
+        print(f"✓ Connected — tables found: {existing or '(none)'}")
+
+        all_ok = True
+        for name in EXPECTED_TABLES:
+            if name in existing:
+                table = dynamodb.Table(name)
+                table.load()
+                print(f"✓ '{name}' — status: {table.table_status}")
+            else:
+                print(f"✗ '{name}' — MISSING (run: make setup-dynamodb)", file=sys.stderr)
+                all_ok = False
+
+        if not all_ok:
+            sys.exit(1)
+
         print("\n✓ All checks passed\n")
+
     except NoCredentialsError:
         print("✗ No credentials found — check your .env file", file=sys.stderr)
         sys.exit(1)
