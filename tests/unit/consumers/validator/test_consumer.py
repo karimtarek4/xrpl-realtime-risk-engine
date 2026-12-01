@@ -130,10 +130,8 @@ async def test_run_routes_valid_payment_to_payments_topic():
     consumer, producer = _make_kafka_mocks()
     consumer.__aiter__ = lambda self: _aiter([_kafka_message(envelope)])
 
-    with (
-        patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer),
-        patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer),
-    ):
+    with patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer), \
+         patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer):
         await run()
 
     producer.send.assert_awaited_once()
@@ -154,10 +152,8 @@ async def test_run_routes_invalid_payment_to_dlq():
     consumer, producer = _make_kafka_mocks()
     consumer.__aiter__ = lambda self: _aiter([_kafka_message(envelope)])
 
-    with (
-        patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer),
-        patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer),
-    ):
+    with patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer), \
+         patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer):
         await run()
 
     producer.send.assert_awaited_once()
@@ -182,7 +178,6 @@ async def test_run_deduplicates_same_event_id():
         "meta": {"TransactionResult": "tesSUCCESS", "delivered_amount": "1000000"},
     }
     consumer, producer = _make_kafka_mocks()
-    # same envelope twice
     consumer.__aiter__ = lambda self: _aiter(
         [
             _kafka_message(envelope),
@@ -190,13 +185,10 @@ async def test_run_deduplicates_same_event_id():
         ]
     )
 
-    with (
-        patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer),
-        patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer),
-    ):
+    with patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer), \
+         patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer):
         await run()
 
-    # only one send despite two messages
     assert producer.send.await_count == 1
 
 
@@ -206,10 +198,8 @@ async def test_run_skips_envelope_with_no_event_id():
     consumer, producer = _make_kafka_mocks()
     consumer.__aiter__ = lambda self: _aiter([_kafka_message(envelope)])
 
-    with (
-        patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer),
-        patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer),
-    ):
+    with patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer), \
+         patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer):
         await run()
 
     producer.send.assert_not_awaited()
@@ -220,10 +210,8 @@ async def test_run_stops_consumer_and_producer_on_exit():
     consumer, producer = _make_kafka_mocks()
     consumer.__aiter__ = lambda self: _aiter([])
 
-    with (
-        patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer),
-        patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer),
-    ):
+    with patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer), \
+         patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer):
         await run()
 
     consumer.stop.assert_awaited_once()

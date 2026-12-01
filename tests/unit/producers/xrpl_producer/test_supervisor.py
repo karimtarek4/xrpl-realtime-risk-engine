@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """Tests for Layer 3: Supervisor (exponential backoff reconnect)."""
 
 import asyncio

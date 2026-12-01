@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """Layer 2: one WebSocket session with XRPL.
 
 `stream_messages()` opens ONE connection, subscribes, and yields every `transaction`

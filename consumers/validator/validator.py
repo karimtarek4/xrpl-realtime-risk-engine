@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """Validation and normalisation logic for XRPL payment envelopes.
 
 Validates envelopes from xrpl.raw and normalises the payment amount.
