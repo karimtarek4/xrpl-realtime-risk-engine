@@ -1,4 +1,4 @@
-.PHONY: help kafka spark producer validator speed-layer stop test create-topics setup-dynamodb test-dynamodb kafka-raw kafka-payments kafka-alerts
+.PHONY: help kafka spark producer validator speed-layer stop test create-topics setup-dynamodb test-dynamodb kafka-raw kafka-payments kafka-alerts package-spark
 
 # ── Infrastructure ────────────────────────────────────────────────────────────
 
@@ -30,6 +30,11 @@ alerter:
 
 explore:
 	bash analysis/submit_explore.sh
+
+# ── Build ─────────────────────────────────────────────────────────────────────
+
+package-spark:
+	bash scripts/package_spark_job.sh
 
 # ── Setup ─────────────────────────────────────────────────────────────────────
 
