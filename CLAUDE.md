@@ -64,10 +64,18 @@ make up              # Start Kafka + Spark
 make producer        # Run XRPL → Kafka producer
 make validator       # Run validator consumer
 make speed-layer     # Submit PySpark job to Spark cluster
+make alerter         # Run risk alerter
+make stop            # Stop all containers
+
+make create-topics   # Create Kafka topics (local or MSK)
+make setup-dynamodb  # Create DynamoDB tables
+
+make kafka-raw       # Tail xrpl.raw topic
+make kafka-payments  # Tail xrpl.payments topic
+make kafka-alerts    # Tail xrpl.alerts topic
+
 make test            # Run unit tests (pytest)
 make test-dynamodb   # Test real AWS DynamoDB connection
-make kafka-read      # Tail xrpl.payments topic
-make stop            # Stop all containers
 ```
 
 ## Credentials

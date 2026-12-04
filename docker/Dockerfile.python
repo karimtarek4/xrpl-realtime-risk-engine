@@ -1,0 +1,16 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY common ./common
+COPY producers ./producers
+COPY consumers ./consumers
+COPY risk_engine ./risk_engine
+
+# No CMD — set per service in the ECS Task Definition:
+#   python -m producers.xrpl_producer
+#   python -m consumers.validator.consumer
+#   python -m risk_engine.alerter

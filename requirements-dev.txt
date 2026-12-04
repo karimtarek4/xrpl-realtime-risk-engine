@@ -8,3 +8,4 @@ moto[dynamodb]
 aiokafka
 websockets
 python-dotenv
+kafka-python

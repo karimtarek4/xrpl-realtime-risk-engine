@@ -41,25 +41,6 @@ services:
       retries: 5
       start_period: 30s
 
-  kafka-init:
-    image: apache/kafka:3.9.0
-    container_name: xrpl-kafka-init
-    networks:
-      - xrpl-net
-    depends_on:
-      kafka:
-        condition: service_healthy
-    command: |
-      bash -c "
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic xrpl.raw --partitions 3 --replication-factor 1 --config retention.ms=604800000 &&
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic xrpl.payments --partitions 3 --replication-factor 1 --config retention.ms=259200000 &&
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic xrpl.dlq --partitions 3 --replication-factor 1 --config retention.ms=1209600000 &&
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic xrpl.decisions --partitions 3 --replication-factor 1 --config retention.ms=604800000 &&
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic xrpl.alerts --partitions 3 --replication-factor 1 --config retention.ms=604800000 &&
-        echo 'All topics created.' &&
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --list
-      "
-    restart: "no"
 
 volumes:
   kafka_data:
