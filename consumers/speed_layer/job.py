@@ -23,12 +23,10 @@ Production swap: replace KAFKA_BOOTSTRAP with MSK endpoint,
 CHECKPOINT_PATH with s3:// path, startingOffsets with "latest". No logic changes.
 """
 
-import os
 import sys
 from datetime import datetime, timedelta, timezone
 
 import boto3
-from dotenv import load_dotenv
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import col, count, get_json_object, window
 from pyspark.sql.functions import sum as spark_sum
@@ -38,16 +36,13 @@ from pyspark.sql.types import DoubleType, TimestampType
 # Adding /opt/spark to sys.path makes `from risk_engine.scorer import ...` resolve.
 sys.path.insert(0, "/opt/spark")
 from risk_engine.scorer import load_thresholds, score  # noqa: E402
-
-load_dotenv()
+from common.config import AWS_REGION, CHECKPOINT_PATH, FAIL_ON_DATA_LOSS, FEATURES_TABLE, KAFKA_BOOTSTRAP, STARTING_OFFSETS, TOPIC_PAYMENTS  # noqa: E402
 
 # Loaded once at startup — avoids re-reading the file on every micro-batch.
 THRESHOLDS = load_thresholds()
 
-KAFKA_BOOTSTRAP = "kafka:29092"
-TOPIC = "xrpl.payments"
-SPARK_MASTER = "spark://spark-master:7077"
-CHECKPOINT_PATH_DYNAMO = "/tmp/speed_layer/checkpoints/features_dynamo"
+TOPIC = TOPIC_PAYMENTS
+CHECKPOINT_PATH_DYNAMO = CHECKPOINT_PATH
 WINDOW_DURATION = "10 minutes"
 SLIDE_DURATION = "1 minute"   # slide every 1 min → first window closes 1 min after event
 WATERMARK_DELAY = "2 minutes"
@@ -56,27 +51,12 @@ TTL_HOURS = 2
 
 
 def build_spark() -> SparkSession:
-    return (
-        SparkSession.builder.appName("xrpl-speed-layer")
-        .master(SPARK_MASTER)
-        .getOrCreate()
-    )
+    return SparkSession.builder.appName("xrpl-speed-layer").getOrCreate()
 
 
 def get_dynamo_table():
-    """Return the DynamoDB features table resource.
-
-    Credentials and region come from .env (never hardcoded).
-    In production, remove endpoint_url and credentials — boto3 picks them
-    up from the IAM role attached to the EMR cluster automatically.
-    """
-    dynamodb = boto3.resource(
-        "dynamodb",
-        region_name=os.getenv("AWS_REGION", "eu-north-1"),
-        aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
-        aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
-    )
-    return dynamodb.Table("features")
+    dynamodb = boto3.resource("dynamodb", region_name=AWS_REGION)
+    return dynamodb.Table(FEATURES_TABLE)
 
 
 def write_to_dynamo(batch_df, batch_id):
@@ -189,11 +169,8 @@ def run():
         spark.readStream.format("kafka")
         .option("kafka.bootstrap.servers", KAFKA_BOOTSTRAP)
         .option("subscribe", TOPIC)
-        # "earliest" replays all available messages on startup — swap to
-        # "latest" in production so we only process new events.
-        .option("startingOffsets", "earliest")
-        # Don't crash if Kafka was restarted and old offsets are gone.
-        .option("failOnDataLoss", "false")
+        .option("startingOffsets", STARTING_OFFSETS)
+        .option("failOnDataLoss", FAIL_ON_DATA_LOSS)
         .load()
     )
 

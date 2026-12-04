@@ -3,22 +3,16 @@
 import asyncio
 import json
 import logging
-import os
 from datetime import datetime, timedelta, timezone
 
 import boto3
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
-from dotenv import load_dotenv
 
+from common.config import AWS_REGION, DEDUP_TABLE, KAFKA_BOOTSTRAP, TOPIC_DLQ, TOPIC_PAYMENTS, TOPIC_RAW
 from .validator import InvalidPayment, ValidPayment, validate
-
-load_dotenv()
 
 log = logging.getLogger(__name__)
 
-TOPIC_RAW = "xrpl.raw"
-TOPIC_PAYMENTS = "xrpl.payments"
-TOPIC_DLQ = "xrpl.dlq"
 DEDUP_TTL_HOURS = 24
 
 
@@ -27,13 +21,8 @@ def _now_utc() -> str:
 
 
 def _get_dedup_table():
-    dynamodb = boto3.resource(
-        "dynamodb",
-        region_name=os.getenv("AWS_REGION", "eu-north-1"),
-        aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
-        aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
-    )
-    return dynamodb.Table("dedup")
+    dynamodb = boto3.resource("dynamodb", region_name=AWS_REGION)
+    return dynamodb.Table(DEDUP_TABLE)
 
 
 def _build_payment(valid: ValidPayment) -> dict:
@@ -69,7 +58,7 @@ def _mark_processed(table, event_id: str) -> None:
     table.put_item(Item={"event_id": event_id, "expires_at": expires_at})
 
 
-async def run(bootstrap_servers: str = "localhost:9092", group_id: str = "validator"):
+async def run(bootstrap_servers: str = KAFKA_BOOTSTRAP, group_id: str = "validator"):
     consumer = AIOKafkaConsumer(
         TOPIC_RAW,
         bootstrap_servers=bootstrap_servers,

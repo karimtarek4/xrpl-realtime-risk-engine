@@ -139,7 +139,7 @@ Do these one at a time, each with: explanation → manual try → go-ahead → c
 
 ### 2f. Deploy one hop at a time (per session)
 
-ECS cluster (Fargate), one task definition per service from the same image, env vars from config, `awslogs` log driver, public IP on, `sg-services`.
+ECS cluster (Fargate), one task definition per service from the same image, env vars from config (`APP_ENV=prod`), the default `awslogs` log driver (plain stdout, enough to debug the first deploy), public IP on, `sg-services`.
 
 1. [ ] **Producer** service (desired count 1) → `scripts/tail_topic.py xrpl.raw` shows envelopes.
 2. [ ] **Validator** service (desired 1) → messages in `xrpl.payments` and `xrpl.dlq`; new items in DynamoDB `dedup`.
@@ -181,7 +181,81 @@ Automate only what was done by hand in phase 2.
 - [ ] One place for dev vs prod config (env files or Terraform variables): Kafka endpoint, auth mode, S3 paths, `startingOffsets`, `APP_ENV`.
 - [ ] Update `docs/architecture.md` §7 and the diagram (they still say "Spark on EMR, other services on EC2"), and `README.md` if anything changes.
 
-## 7. Known risks and follow-ups (not blockers for phase 2)
+## 7. Logging (after phases 2 and 3 are done)
+
+> Start this only once the original plan is finished: deployed end to end by hand (phase 2) and automated (phase 3). Until then, services keep their current output, which Fargate (`awslogs`) and EMR (S3 logs) already capture.
+
+**Goal:** when something breaks during a session, find what and where in minutes. Fargate and EMR Serverless have no machine to log in to, so logs are the only window.
+
+**Today:** the producer, validator and alerter use Python's `logging`, but only the alerter configures it (`basicConfig`); `job.py` uses `print`. Output is plain text.
+
+### Rules
+
+- **Log to stdout only.** The platform ships it (ECS `awslogs` driver, EMR monitoring config). No log files inside containers: they disappear when the task stops.
+- **One shared setup**, e.g. `common/logging.py` with `setup_logging(service)`, called once at startup by every service (replaces `print` in `job.py` and the `basicConfig` in the alerter).
+- **Format from config:** `LOG_FORMAT=text` in dev (readable), `json` in prod (CloudWatch Logs Insights can filter and count by field). Level from `LOG_LEVEL` (default `INFO`).
+- **Fields on every line:** `ts` (UTC ISO), `level`, `service`, `logger`, `msg`, plus context when known: `event_id`, `account_id`, `topic`, `partition`, `offset`, `batch_id`. Use `extra=` / a small helper, not string formatting, so fields stay searchable.
+- **Summaries, not one line per event.** XRPL sends many transactions per second; one `INFO` line per event would be millions of lines a day (= cost and noise). Log a **per-minute summary** at `INFO`; per-event lines only at `DEBUG` or for errors.
+- **Never log secrets** (no env dumps, no credentials) and no full payloads at `INFO`.
+- **Errors carry context and the stack trace** (`log.exception(...)` with `event_id`, partition, offset), so one line tells you which record failed.
+
+### What each service logs
+
+| Service | Startup (`INFO`) | Every minute (`INFO`) | `WARNING` / `ERROR` |
+|---|---|---|---|
+| Producer | XRPL URL, topic, Kafka bootstrap (no secrets) | messages sent, last `ledger_index` | disconnect + reconnect with backoff seconds; envelope errors with tx hash; Kafka send failures |
+| Validator | topics, group id, tables | consumed, → `xrpl.payments`, → `xrpl.dlq` by `reason_code`, duplicates skipped | DynamoDB / Kafka errors with `event_id`, partition, offset; commit failures |
+| Speed layer | Kafka topic, checkpoint path, window settings | per micro-batch: `batch_id`, rows written, highest risk level, duration (from the query's `lastProgress`: input rows/s, processed rows/s) | DynamoDB write failures with `batch_id`; Spark's own logs stay at `WARN` |
+| Alerter | table, risk level, scan interval | items found, alerts sent, cycle duration | publish or `UpdateItem` failures with `account_id` |
+
+Example prod line:
+
+```json
+{"ts": "2026-12-10T14:03:00Z", "level": "INFO", "service": "validator", "logger": "consumers.validator.consumer", "msg": "minute summary", "consumed": 2410, "payments": 214, "dlq": 2196, "duplicates": 0}
+```
+
+### Where logs go on AWS
+
+| Service | Destination | Notes |
+|---|---|---|
+| Producer, validator, alerter (Fargate) | CloudWatch Logs `/xlrp/<service>` via the `awslogs` driver | one stream per task |
+| Speed layer (EMR Serverless) | `s3://<bucket>/logs/emr/` and CloudWatch Logs `/xlrp/speed-layer` | streaming jobs rotate logs automatically; **(verify)** the CloudWatch option and IAM actions |
+
+- **Retention:** 7 days on the log groups, 14 days on `s3://<bucket>/logs/` (lifecycle rule). Without retention, log storage grows forever.
+- **Cost:** CloudWatch Logs charges per GB ingested and per GB stored **(verify the price for eu-north-1)**; the per-minute summaries keep volume small. CloudWatch Logs is available on the Free plan.
+
+### How to read them
+
+```bash
+aws logs tail /xlrp/validator --follow                # live tail from your laptop
+aws logs tail /xlrp/producer --since 1h --filter-pattern ERROR
+```
+
+Logs Insights examples:
+
+```
+fields ts, service, msg, event_id | filter level = "ERROR" | sort ts desc | limit 50
+fields dlq, payments | filter msg = "minute summary" | stats sum(dlq), sum(payments) by bin(5m)
+```
+
+### Tests
+
+- Unit test for the JSON formatter: required fields present, valid JSON, extra context fields kept, no secret-looking keys.
+- Existing tests keep passing with logging configured (`caplog` where a test checks a log line).
+
+### Steps
+
+- [ ] Shared logging setup (`common/logging.py`), JSON in prod / text in dev, replace `print` in `job.py`.
+- [ ] Per-minute summaries and error context in each service (table above), with tests.
+- [ ] CloudWatch log groups `/xlrp/<service>` with 7-day retention, added to `infra/base`; point the ECS task definitions and the EMR job at them (EMR job role needs write access to its log group, **(verify)** the exact actions).
+- [ ] Metric filter on `ERROR` → CloudWatch alarm → email (SNS).
+- [ ] Done when: each service's JSON logs show up in its log group, and a deliberately wrong setting (e.g. a wrong table name) gives one clear `ERROR` line with context.
+
+### Later (phase 4)
+
+- Metrics and dashboards (consumer lag, events/s, end-to-end latency, reconnects) and alerting on "no data for N seconds" (phase 4, see the TODO).
+
+## 8. Known risks and follow-ups (not blockers for phase 2)
 
 - **Producer restarts lose events** (no gap detection yet) → phase 4: gap detection on `ledger_index` + backfill.
 - **RF 2 on 2 brokers** is a demo setting → production: 3 brokers, RF 3, `min.insync.replicas=2`.
@@ -191,7 +265,7 @@ Automate only what was done by hand in phase 2.
 - **Validator dedup** is check-then-write (not atomic); a conditional `PutItem` (`attribute_not_exists(event_id)`) would close the race when scaling to several tasks.
 - Phase 1 TODO item "make `MAX_BATCHES` dev-only" looks outdated: `job.py` no longer has it.
 
-## 8. Sources
+## 9. Sources
 
 - [Amazon MSK pricing](https://aws.amazon.com/msk/pricing/)
 - [Amazon EMR pricing (Serverless)](https://aws.amazon.com/emr/pricing/)

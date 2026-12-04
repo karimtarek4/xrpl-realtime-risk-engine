@@ -18,6 +18,7 @@ from typing import Any
 import websockets
 from aiokafka import AIOKafkaProducer
 
+from common.config import KAFKA_BOOTSTRAP, TOPIC_RAW
 from .envelope import EnvelopeError, build_envelope
 from .supervisor import supervise_stream
 
@@ -76,7 +77,7 @@ class KafkaProducerSink(MessageSink):
     """Publish enveloped messages to xrpl.raw with idempotent delivery."""
 
     def __init__(
-        self, bootstrap_servers: str = "localhost:9092", topic: str = "xrpl.raw"
+        self, bootstrap_servers: str = KAFKA_BOOTSTRAP, topic: str = TOPIC_RAW
     ):
         self.bootstrap_servers = bootstrap_servers
         self.topic = topic
@@ -125,11 +126,14 @@ async def sink_messages(
         EnvelopeError: if message cannot be enveloped (caller decides to skip or DLQ)
     """
     async for received in supervise_stream(url, connect):
+        if received.message.get("type") != "transaction":
+            continue
         try:
             envelope = build_envelope(
                 received.message, received.received_at, ingest_mode
             )
             await sink.send(envelope)
+            log.info("sent %s", envelope.get("event_id"))
             yield envelope
         except EnvelopeError as e:
             log.warning("skipping unenvelopable message: %s", e)

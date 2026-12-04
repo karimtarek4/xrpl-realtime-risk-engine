@@ -3,25 +3,18 @@
 Does NOT create tables — run setup_dynamodb.py first.
 Run via: make test-dynamodb
 """
-import os
 import sys
 
 import boto3
 from botocore.exceptions import ClientError, NoCredentialsError
-from dotenv import load_dotenv
 
-load_dotenv()
+from common.config import AWS_REGION, DEDUP_TABLE, FEATURES_TABLE
 
-EXPECTED_TABLES = ["features", "dedup"]
+EXPECTED_TABLES = [FEATURES_TABLE, DEDUP_TABLE]
 
 
 def get_resource():
-    return boto3.resource(
-        "dynamodb",
-        region_name=os.getenv("AWS_REGION", "eu-north-1"),
-        aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
-        aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
-    )
+    return boto3.resource("dynamodb", region_name=AWS_REGION)
 
 
 def main():

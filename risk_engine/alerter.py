@@ -15,21 +15,17 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 from datetime import datetime, timezone
 
 import boto3
 from aiokafka import AIOKafkaProducer
 from boto3.dynamodb.conditions import Attr
-from dotenv import load_dotenv
 
-load_dotenv()
+from common.config import ALERT_RISK_LEVEL, AWS_REGION, FEATURES_TABLE, KAFKA_BOOTSTRAP, TOPIC_ALERTS
 
 log = logging.getLogger(__name__)
 
-TOPIC_ALERTS = "xrpl.alerts"
 SCAN_INTERVAL = 60
-MIN_RISK_LEVEL = os.getenv("ALERT_RISK_LEVEL", "critical")
 
 
 def _now_utc() -> str:
@@ -37,13 +33,8 @@ def _now_utc() -> str:
 
 
 def _get_features_table():
-    dynamodb = boto3.resource(
-        "dynamodb",
-        region_name=os.getenv("AWS_REGION", "eu-north-1"),
-        aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
-        aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
-    )
-    return dynamodb.Table("features")
+    dynamodb = boto3.resource("dynamodb", region_name=AWS_REGION)
+    return dynamodb.Table(FEATURES_TABLE)
 
 
 def _scan_unalerted(table, risk_level: str) -> list:
@@ -79,7 +70,7 @@ def _mark_alerted(table, account_id: str, feature_set: str, alerted_at: str) -> 
     )
 
 
-async def _run_once(table, producer, risk_level: str = MIN_RISK_LEVEL) -> int:
+async def _run_once(table, producer, risk_level: str = ALERT_RISK_LEVEL) -> int:
     """Scan, publish, mark. Returns the number of alerts sent."""
     items = _scan_unalerted(table, risk_level)
     if not items:
@@ -96,7 +87,7 @@ async def _run_once(table, producer, risk_level: str = MIN_RISK_LEVEL) -> int:
     return len(items)
 
 
-async def run(bootstrap_servers: str = "localhost:9092", risk_level: str = MIN_RISK_LEVEL):
+async def run(bootstrap_servers: str = KAFKA_BOOTSTRAP, risk_level: str = ALERT_RISK_LEVEL):
     table = _get_features_table()
     producer = AIOKafkaProducer(
         bootstrap_servers=bootstrap_servers,

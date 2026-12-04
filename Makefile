@@ -17,7 +17,7 @@ stop:
 # ── Services ──────────────────────────────────────────────────────────────────
 
 producer:
-	cd $(CURDIR)/producers/experiments/xrpl_producer_sink && python xrpl_to_kafka.py
+	python -m producers.xrpl_producer
 
 validator:
 	python -m consumers.validator.consumer
