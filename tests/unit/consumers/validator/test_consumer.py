@@ -1,6 +1,6 @@
 """Tests for consumers/validator/consumer.py"""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -93,11 +93,13 @@ def _make_kafka_mocks():
     consumer = MagicMock()
     consumer.start = AsyncMock()
     consumer.stop = AsyncMock()
+    consumer.commit = AsyncMock()
 
     producer = MagicMock()
     producer.start = AsyncMock()
     producer.stop = AsyncMock()
     producer.send = AsyncMock()
+    producer.flush = AsyncMock()
 
     return consumer, producer
 
@@ -111,6 +113,15 @@ def _kafka_message(envelope: dict) -> MagicMock:
 async def _aiter(items):
     for item in items:
         yield item
+
+
+def _patch_all(consumer, producer):
+    return (
+        patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer),
+        patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer),
+        patch("consumers.validator.consumer._is_duplicate", return_value=False),
+        patch("consumers.validator.consumer._mark_processed"),
+    )
 
 
 @pytest.mark.asyncio
@@ -128,16 +139,20 @@ async def test_run_routes_valid_payment_to_payments_topic():
     consumer, producer = _make_kafka_mocks()
     consumer.__aiter__ = lambda self: _aiter([_kafka_message(envelope)])
 
-    with (
-        patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer),
-        patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer),
-    ):
+    with patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer), \
+         patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer), \
+         patch("consumers.validator.consumer._is_duplicate", return_value=False), \
+         patch("consumers.validator.consumer._mark_processed") as mark, \
+         patch("consumers.validator.consumer._get_dedup_table"):
         await run()
 
     producer.send.assert_awaited_once()
     args, kwargs = producer.send.call_args
     assert args[0] == "xrpl.payments"
     assert kwargs["key"] == "rA"
+    producer.flush.assert_awaited_once()
+    mark.assert_called_once_with(ANY, "tx1")
+    consumer.commit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -150,10 +165,11 @@ async def test_run_routes_invalid_payment_to_dlq():
     consumer, producer = _make_kafka_mocks()
     consumer.__aiter__ = lambda self: _aiter([_kafka_message(envelope)])
 
-    with (
-        patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer),
-        patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer),
-    ):
+    with patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer), \
+         patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer), \
+         patch("consumers.validator.consumer._is_duplicate", return_value=False), \
+         patch("consumers.validator.consumer._mark_processed"), \
+         patch("consumers.validator.consumer._get_dedup_table"):
         await run()
 
     producer.send.assert_awaited_once()
@@ -161,37 +177,26 @@ async def test_run_routes_invalid_payment_to_dlq():
     assert args[0] == "xrpl.dlq"
     assert kwargs["key"] == "tx2"
     assert kwargs["headers"] == [("reason_code", b"not_payment")]
+    producer.flush.assert_awaited_once()
+    consumer.commit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
-async def test_run_deduplicates_same_event_id():
+async def test_run_skips_duplicate_event_id():
     envelope = _envelope("tx1")
-    envelope["payload"] = {
-        "tx_json": {
-            "TransactionType": "Payment",
-            "Account": "rA",
-            "Destination": "rB",
-            "Amount": "1000000",
-        },
-        "meta": {"TransactionResult": "tesSUCCESS", "delivered_amount": "1000000"},
-    }
     consumer, producer = _make_kafka_mocks()
-    # same envelope twice
-    consumer.__aiter__ = lambda self: _aiter(
-        [
-            _kafka_message(envelope),
-            _kafka_message(envelope),
-        ]
-    )
+    consumer.__aiter__ = lambda self: _aiter([_kafka_message(envelope)])
 
-    with (
-        patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer),
-        patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer),
-    ):
+    with patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer), \
+         patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer), \
+         patch("consumers.validator.consumer._is_duplicate", return_value=True), \
+         patch("consumers.validator.consumer._mark_processed") as mark, \
+         patch("consumers.validator.consumer._get_dedup_table"):
         await run()
 
-    # only one send despite two messages
-    assert producer.send.await_count == 1
+    producer.send.assert_not_awaited()
+    mark.assert_not_called()
+    consumer.commit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -200,10 +205,11 @@ async def test_run_skips_envelope_with_no_event_id():
     consumer, producer = _make_kafka_mocks()
     consumer.__aiter__ = lambda self: _aiter([_kafka_message(envelope)])
 
-    with (
-        patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer),
-        patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer),
-    ):
+    with patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer), \
+         patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer), \
+         patch("consumers.validator.consumer._is_duplicate", return_value=False), \
+         patch("consumers.validator.consumer._mark_processed"), \
+         patch("consumers.validator.consumer._get_dedup_table"):
         await run()
 
     producer.send.assert_not_awaited()
@@ -214,10 +220,9 @@ async def test_run_stops_consumer_and_producer_on_exit():
     consumer, producer = _make_kafka_mocks()
     consumer.__aiter__ = lambda self: _aiter([])
 
-    with (
-        patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer),
-        patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer),
-    ):
+    with patch("consumers.validator.consumer.AIOKafkaConsumer", return_value=consumer), \
+         patch("consumers.validator.consumer.AIOKafkaProducer", return_value=producer), \
+         patch("consumers.validator.consumer._get_dedup_table"):
         await run()
 
     consumer.stop.assert_awaited_once()

@@ -1,6 +1,9 @@
 services:
   spark-master:
-    image: apache/spark:3.5.0
+    build:
+      context: .
+      dockerfile: Dockerfile.spark
+    image: xrpl-spark:3.5.0
     container_name: xrpl-spark-master
     command: >
       bash -c "mkdir -p /tmp/.ivy2/cache &&
@@ -12,12 +15,17 @@ services:
       - "7077:7077"   # spark-submit connect here
     volumes:
       - ../consumers/speed_layer:/opt/spark/jobs
+      - ../analysis:/opt/spark/analysis
+      - ../risk_engine:/opt/spark/risk_engine
       - ../data/speed_layer:/tmp/speed_layer
     networks:
       - xrpl-net
 
   spark-worker:
-    image: apache/spark:3.5.0
+    build:
+      context: .
+      dockerfile: Dockerfile.spark
+    image: xrpl-spark:3.5.0
     container_name: xrpl-spark-worker
     command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077"]
     environment:
@@ -26,6 +34,7 @@ services:
     depends_on:
       - spark-master
     volumes:
+      - ../risk_engine:/opt/spark/risk_engine
       - ../data/speed_layer:/tmp/speed_layer
     networks:
       - xrpl-net

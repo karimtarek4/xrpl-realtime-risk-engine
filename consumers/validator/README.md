@@ -78,6 +78,24 @@ Kafka key: `account` (sender address).
 
 Kafka key: `event_id`. Header: `reason_code` (bytes).
 
+## Delivery guarantee
+
+The consumer uses **at-least-once delivery** with cross-restart dedup:
+
+1. `enable_auto_commit=False` — Kafka offset is never advanced automatically
+2. After producing, `producer.flush()` waits for the broker to acknowledge
+3. `_mark_processed(table, event_id)` writes the `event_id` to DynamoDB (`dedup` table, 24h TTL)
+4. `consumer.commit()` advances the offset only after both are durable
+
+On crash and restart, Kafka redelivers uncommitted messages. The dedup check (`_is_duplicate`) drops any `event_id` already in the `dedup` table, so the downstream `xrpl.payments` topic never sees duplicates regardless of restarts.
+
+The `dedup` table uses `event_id` (the XRPL tx hash) as its partition key — globally unique on the ledger, so no coordination between consumer instances is needed.
+
+Create the table (idempotent):
+```bash
+make setup-dynamodb
+```
+
 ## Running
 
 ```bash

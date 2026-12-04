@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """Layer 5: Sinks. Publish enveloped messages to durable storage.
 
 `sink_messages()` wraps Layer 3 (Supervisor). It envelopes each message and

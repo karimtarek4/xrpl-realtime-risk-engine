@@ -1,4 +1,4 @@
-.PHONY: help kafka spark producer validator speed-layer kafka-read stop test test-dynamodb
+.PHONY: help kafka spark producer validator speed-layer kafka-read stop test setup-dynamodb test-dynamodb
 
 # ── Infrastructure ────────────────────────────────────────────────────────────
 
@@ -25,10 +25,19 @@ validator:
 speed-layer:
 	set -a && . ./.env && set +a && bash consumers/speed_layer/submit.sh
 
+alerter:
+	set -a && . ./.env && set +a && python -m risk_engine.alerter
+
+explore:
+	bash analysis/submit_explore.sh
+
 # ── Tests ─────────────────────────────────────────────────────────────────────
 
 test:
 	pytest
+
+setup-dynamodb:
+	python scripts/setup_dynamodb.py
 
 test-dynamodb:
 	python scripts/test_dynamodb.py
@@ -54,6 +63,8 @@ help:
 	@echo "  make producer     Run XRPL → Kafka producer"
 	@echo "  make validator    Run validator consumer"
 	@echo "  make speed-layer  Submit PySpark speed layer job"
+	@echo "  make explore      Run payments distribution analysis"
+	@echo "  make alerter      Run risk alerter (scans DynamoDB, publishes to xrpl.alerts)"
 	@echo ""
 	@echo "  make kafka-read   Tail xrpl.payments topic from beginning"
 	@echo ""
