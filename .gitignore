@@ -26,5 +26,8 @@ venv/
 # OS
 .DS_Store
 
+# Build output
+dist/
+
 # Secrets
 .env
