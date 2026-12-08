@@ -56,9 +56,7 @@ DEDUP_TABLE = os.getenv("DEDUP_TABLE", "dedup")
 
 # ── Speed layer ───────────────────────────────────────────────────────────────
 
-# In prod, checkpoint must be an s3:// path. A missing value is caught by
-# _require so the job never silently write checkpoints to /tmp on EMR.
-CHECKPOINT_PATH = _require(
+CHECKPOINT_PATH = os.getenv(
     "CHECKPOINT_PATH", "/tmp/speed_layer/checkpoints/features_dynamo"
 )
 

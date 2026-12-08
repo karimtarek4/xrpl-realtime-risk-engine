@@ -31,3 +31,4 @@ dist/
 
 # Secrets
 .env
+scripts/session-state.env
