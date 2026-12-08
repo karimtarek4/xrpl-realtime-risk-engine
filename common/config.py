@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import os
 
-from dotenv import load_dotenv
-
-load_dotenv()
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
 APP_ENV = os.getenv("APP_ENV", "dev")
 _is_prod = APP_ENV == "prod"

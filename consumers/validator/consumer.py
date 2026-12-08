@@ -99,14 +99,14 @@ async def run(bootstrap_servers: str = KAFKA_BOOTSTRAP, group_id: str = "validat
             if isinstance(result, ValidPayment):
                 payment = _build_payment(result)
                 await producer.send(TOPIC_PAYMENTS, value=payment, key=result.account)
-                log.debug("Routed %s → %s", event_id, TOPIC_PAYMENTS)
+                log.info("Routed %s → %s", event_id, TOPIC_PAYMENTS)
             else:
                 dlq_msg = _build_dlq(result)
                 headers = [("reason_code", result.reason_code.encode())]
                 await producer.send(
                     TOPIC_DLQ, value=dlq_msg, key=event_id, headers=headers
                 )
-                log.debug(
+                log.info(
                     "Routed %s → %s (%s)", event_id, TOPIC_DLQ, result.reason_code
                 )
 

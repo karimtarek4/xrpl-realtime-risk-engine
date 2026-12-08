@@ -6,6 +6,7 @@ a YAML config so changes to thresholds never require a code change.
 
 from __future__ import annotations
 
+import pkgutil
 from pathlib import Path
 
 import yaml
@@ -14,8 +15,15 @@ THRESHOLDS_PATH = Path(__file__).parent / "thresholds.yml"
 
 
 def load_thresholds(path: Path = THRESHOLDS_PATH) -> dict:
-    with open(path) as f:
-        return yaml.safe_load(f)
+    # When running inside a zip (e.g. EMR --py-files), __file__ resolves to a
+    # path inside the zip which can't be opened with open(). pkgutil.get_data
+    # handles both regular files and zip imports transparently.
+    try:
+        data = pkgutil.get_data("risk_engine", "thresholds.yml")
+        return yaml.safe_load(data)
+    except Exception:
+        with open(path) as f:
+            return yaml.safe_load(f)
 
 
 def score(features: dict, thresholds: dict) -> dict:

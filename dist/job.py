@@ -32,8 +32,12 @@ from pyspark.sql.functions import col, count, get_json_object, window
 from pyspark.sql.functions import sum as spark_sum
 from pyspark.sql.types import DoubleType, TimestampType
 
-# risk_engine is mounted at /opt/spark/risk_engine inside the container.
-# Adding /opt/spark to sys.path makes `from risk_engine.scorer import ...` resolve.
+# On EMR Serverless, --py-files adds dependencies.zip to sys.path but it may
+# not be inserted before the stdlib. Insert it explicitly so yaml/boto3/etc. resolve.
+import os
+_deps = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dependencies.zip")
+if os.path.exists(_deps) and _deps not in sys.path:
+    sys.path.insert(0, _deps)
 sys.path.insert(0, "/opt/spark")
 from risk_engine.scorer import load_thresholds, score  # noqa: E402
 from common.config import AWS_REGION, CHECKPOINT_PATH, FAIL_ON_DATA_LOSS, FEATURES_TABLE, KAFKA_BOOTSTRAP, STARTING_OFFSETS, TOPIC_PAYMENTS  # noqa: E402
