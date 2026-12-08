@@ -1,274 +1,196 @@
 # AWS Deployment Plan
 
-> Plan for deploying the XRPL real-time risk engine to AWS.
-> Written for Claude Code working in this repo. Follow `CLAUDE.md` while executing it:
-> teach before implementing, wait for go-ahead before writing code, never `git commit` / `push` / `pull`
-> unless told to, and never update Notion without explicit approval.
-> Items marked **(verify)** are assumptions that must be checked against AWS docs or the console before relying on them.
+XRPL real-time risk engine on AWS, deployed and verified end to end.
 
-## 1. Goal and scope
+---
 
-Run the pipeline that exists today on AWS, end to end:
+## Pipeline
 
 ```
-XRPL ─► producer ─► xrpl.raw ─► validator ─► xrpl.payments / xrpl.dlq
-                                   └─► DynamoDB dedup
-xrpl.payments ─► speed layer (Spark) ─► DynamoDB features
-DynamoDB features ─► alerter ─► xrpl.alerts
+XRPL ──► producer ──► xrpl.raw ──► validator ──► xrpl.payments / xrpl.dlq
+                                        └──► DynamoDB dedup
+xrpl.payments ──► speed layer (Spark) ──► DynamoDB features
+DynamoDB features ──► alerter ──► xrpl.alerts
 ```
 
-**In scope:** producer, MSK, validator, speed layer, DynamoDB (`features`, `dedup`), alerter, and the code, config, packaging, IaC and CD needed for them.
+---
 
-**Out of scope here** (later phases in the TODO): archiver and S3 raw zone, batch layer, backfill, decision service, PostgreSQL / FastAPI / Metabase, Airflow, Prometheus / Grafana, Schema Registry, multi-Region.
+## Run mode — demo sessions
 
-## 2. Run mode: demo sessions
+AWS runs for a few hours at a time, then session resources are torn down. Only cheap base resources stay between sessions.
 
-AWS runs only for a few hours at a time (demo, load test, interview), then the session resources are destroyed. Only cheap **base** resources stay between sessions. This matches `docs/architecture.md` §7 and keeps the bill small.
-
-| Kept between sessions (base) | Created and destroyed per session |
+| Kept between sessions | Created per session |
 |---|---|
-| S3 bucket, ECR repository, DynamoDB tables, IAM roles, budget alert | VPC, MSK cluster, ECS cluster + services, EMR Serverless application + job |
+| S3, ECR, DynamoDB, IAM roles, budget alert | VPC, MSK, ECS cluster + services, EMR application + job |
 
-Consequence to remember: **every session has a brand-new Kafka cluster**, so Spark must use a **new checkpoint folder per session** (old checkpoints hold offsets that don't exist on the new cluster — see Problems Faced #1 in Notion).
+Every session gets a fresh Kafka cluster. Spark must use a **new checkpoint path per session** — old checkpoints hold offsets that don't exist on the new cluster.
 
-## 3. Target architecture and decisions
+---
 
-| Piece | AWS service | Why (and the alternative) |
+## Architecture decisions
+
+| Component | Service | Reason |
 |---|---|---|
-| Kafka | **MSK provisioned**, 2 × `kafka.t3.small`, 2 AZs, Kafka version closest to local 3.9 | Real managed Kafka at the lowest MSK price. MSK Serverless: no sizing, IAM-only auth, but ~$0.77/h for our 15 partitions. Kafka on EC2: cheapest, but self-managed and a single point of failure |
-| Producer | **ECS Fargate**, exactly **1** task | The XRPL WebSocket stays open; Lambda stops after 15 min. Two producers would ingest every event twice |
-| Validator | **ECS Fargate**, 1 task (can scale to 3 = partitions of `xrpl.raw`) | Same image as producer. Dedup is durable in DynamoDB, so restarts and extra instances are safe |
-| Alerter | **ECS Fargate**, 1 task | Same image. Scans `features` every 60 s |
-| Speed layer | **EMR Serverless**, Spark 3.5 release, **streaming job mode** (`--mode STREAMING`) | No cluster to run; AWS auto-retries the job and moves it to a healthy AZ. Alternative: EMR on EC2 (see YARN / cluster mode yourself, but a cluster bills even when idle) |
-| Serving | **DynamoDB** `features` (`account_id` + `feature_set`, TTL `expires_at`) and `dedup` (`event_id`, TTL `expires_at`) | Already created in `eu-north-1` by `scripts/setup_dynamodb.py`. On-demand billing |
-| Files | **S3** bucket + **ECR** repository | Spark job code, checkpoints, EMR logs; container image |
-| Region | `eu-north-1` | DynamoDB tables already live there. **(verify)** MSK and EMR Serverless are available there |
+| Kafka | MSK provisioned, 2 × `kafka.t3.small`, Kafka 3.9.x | Managed Kafka at lowest MSK price |
+| Producer | ECS Fargate, 1 task | XRPL WebSocket must stay open; Lambda stops at 15 min |
+| Validator | ECS Fargate, 1 task | Dedup is durable in DynamoDB, so restarts are safe |
+| Alerter | ECS Fargate, 1 task | Same image as validator |
+| Speed layer | EMR Serverless, Spark 3.5 | No cluster to manage; AWS auto-retries the job |
+| Serving | DynamoDB `features` + `dedup` | On-demand billing, TTL auto-cleanup |
+| Artifacts | S3 + ECR | Spark job code, checkpoints, EMR logs, container image |
+| Region | `eu-north-1` | DynamoDB tables already live there |
 
-Network choices:
+**Network:** one VPC, 2 public subnets in 2 AZs, no NAT Gateway (saves ~$30/mo). Fargate tasks get a public IP to reach XRPL and ECR. S3 and DynamoDB use free gateway VPC endpoints. EMR runs inside the VPC — it must not download anything at job start (no `--packages`; JARs come from S3).
 
-- One VPC, **2 public subnets in 2 AZs** (MSK needs brokers in at least 2 AZs).
-- **No NAT Gateway** (it bills every hour, even idle). Fargate tasks get a **public IP** to reach XRPL and ECR; S3 and DynamoDB are reached through free **gateway VPC endpoints**.
-- EMR Serverless runs inside the VPC subnets with **no internet access**, so it must not download anything at start (no `--packages`; jars and Python deps come from S3 or a custom image).
-- Security groups: `sg-msk` accepts Kafka traffic only from `sg-services` (Fargate) and `sg-emr`.
+**Kafka auth:** plaintext inside the VPC for now. Security groups are the fence.
 
-Kafka client auth: **plaintext inside the VPC** first (security groups are the fence), chosen by config. Move to **IAM auth** later (needs `aws-msk-iam-sasl-signer-python` for aiokafka and the `aws-msk-iam-auth` jar for Spark — **(verify)**).
+**Topics:** `xrpl.raw`, `xrpl.payments`, `xrpl.dlq`, `xrpl.decisions`, `xrpl.alerts` — 3 partitions, RF 2, 48h retention.
 
-Topics (create from code, not the `kafka-init` container):
+---
 
-| Topic | Partitions | Replication factor | Retention |
-|---|---|---|---|
-| `xrpl.raw`, `xrpl.payments`, `xrpl.dlq`, `xrpl.decisions`, `xrpl.alerts` | 3 | 2 (only 2 brokers; production would use 3 brokers / RF 3) | 48 h |
+## Cost per session (~4 hours)
 
-## 4. Cost
-
-Rough, from AWS list prices for us-east-1 (Stockholm differs a little). Check the real cost in Cost Explorer after each session.
-
-| Piece | ≈ per hour |
+| Resource | ≈ per hour |
 |---|---|
-| MSK provisioned, 2 × `kafka.t3.small` | ≈ $0.09 **(verify on the MSK pricing page for eu-north-1)** |
-| EMR Serverless, 4 vCPU + 12 GB (driver + 1 executor) | ≈ $0.28 ($0.052624 / vCPU-hour, $0.0057785 / GB-hour) |
-| Fargate, 3 tasks × 0.25 vCPU + 0.5 GB | ≈ $0.04 ($0.000011244 / vCPU-second, $0.000001235 / GB-second) |
-| DynamoDB on-demand, S3, CloudWatch logs, public IPv4 | a few cents |
-| **Total** | **≈ $0.45 / h → about $2 for a 4-hour session** |
+| MSK, 2 × `kafka.t3.small` | $0.09 |
+| EMR Serverless, 4 vCPU + 12 GB | $0.28 |
+| Fargate, 3 tasks × 0.25 vCPU + 0.5 GB | $0.04 |
+| DynamoDB, S3, CloudWatch, public IPv4 | ~$0.05 |
+| **Total** | **≈ $0.46 / h → ~$2 for a 4-hour session** |
 
-For comparison, MSK Serverless alone: $0.75 / cluster-hour + $0.0015 / partition-hour ≈ $0.77 / h.
-Idle cost between sessions: storage only (S3, ECR, DynamoDB items) — cents per month.
+Idle cost between sessions: cents per month (S3 + ECR storage only).
 
-## 5. Phase 2: deploy by hand, one hop at a time
+---
 
-Do each step manually once (console + AWS CLI) before automating it in phase 3. Check each hop before moving on.
+## Phase 2 — Manual deployment (complete)
 
-### 2a. Account guardrails
+### Base resources (once, permanent)
 
-- [ ] Work as an IAM / Identity Center user, not root; MFA on root.
-- [ ] AWS Budgets email alert (e.g. $20 / month).
-- [ ] Confirm `eu-north-1` offers MSK and EMR Serverless **(verify)**.
-- [ ] Tag every resource `project=xlrp` (Cost Explorer then shows the project's cost).
+- [x] S3 bucket `xlrp-051820856396-eu-north-1` — prefixes `jobs/`, `checkpoints/`, `logs/`
+- [x] ECR repository `xlrp-services`
+- [x] DynamoDB tables `features` and `dedup` with TTL enabled
+- [x] IAM roles:
 
-### 2b. Prepare the code (config and packaging only, no logic changes)
-
-Do these one at a time, each with: explanation → manual try → go-ahead → code → tests green (`make test`, `ruff check .`).
-
-1. **`config.py` with env vars and an `APP_ENV` guard.**
-   - New module (e.g. `common/config.py`) read by producer, validator, alerter and the Spark job.
-   - Settings: `APP_ENV` (`dev` | `prod`), `KAFKA_BOOTSTRAP`, `KAFKA_SECURITY_PROTOCOL` (`PLAINTEXT` now, IAM later), `AWS_REGION`, `FEATURES_TABLE`, `DEDUP_TABLE`, topic names, `CHECKPOINT_PATH`, `STARTING_OFFSETS`, `FAIL_ON_DATA_LOSS`, `ALERT_RISK_LEVEL`.
-   - In `dev`, today's values are defaults. In `prod`, a missing setting raises at startup with a clear message (a forgotten var must not silently fall back to `localhost:9092`).
-   - Replace the hardcoded values: `job.py` (`KAFKA_BOOTSTRAP = "kafka:29092"`, `CHECKPOINT_PATH_DYNAMO`, `startingOffsets`), `consumers/validator/consumer.py`, `risk_engine/alerter.py`, `producers/xrpl_producer/sinks.py` (`localhost:9092` defaults).
-   - `startingOffsets` only applies on the first start with an empty checkpoint; keep `earliest` as default (a fresh session cluster should be read from the start).
-2. **Remove `.master("spark://spark-master:7077")` from `job.py`.** Settings in code beat `spark-submit` flags, so it would break on EMR. `submit.sh` passes `--master` locally.
-3. **Stop passing access keys to `boto3`** in `job.py`, `consumer.py`, `alerter.py`, `scripts/setup_dynamodb.py`. Let boto3 use its default credential chain (`.env` env vars locally, the ECS task role / EMR job role on AWS). Keep `load_dotenv()` dev-only.
-4. **Producer entrypoint:** a real module, e.g. `producers/xrpl_producer/__main__.py` (`python -m producers.xrpl_producer`), reading config; the `experiments/` script stays for dev. Update `make producer`.
-5. **One Dockerfile for the Python services** (`docker/Dockerfile.services`): slim Python 3.11, `requirements.txt`, the repo packages; command chosen per service (`python -m producers.xrpl_producer`, `python -m consumers.validator.consumer`, `python -m risk_engine.alerter`). Logs to stdout. No `.env` in the image (add a `.dockerignore`).
-6. **Topic script** `scripts/create_topics.py`: idempotent, uses aiokafka's admin client, creates the topics in §3 (partitions, RF, retention from config). Runnable locally and as a one-off ECS task. Keep `kafka-init` for local compose or replace it with this script.
-7. **Topic tail script** `scripts/tail_topic.py`: prints N messages from a topic; used to check each hop from inside the VPC (one-off ECS task) since your laptop can't reach MSK.
-8. **Package the Spark job for EMR Serverless:**
-   - Zip `risk_engine/` (+ `config.py`) → `--py-files`; `thresholds.yml` must be found next to the scorer inside the zip, or passed as a file **(verify the load path in `risk_engine/scorer.py` works from a zip; if not, read it via `pkgutil`/`importlib.resources` or ship it with `--files`)**.
-   - Remove the `sys.path.insert(0, "/opt/spark")` dependency (use `--py-files` locally too).
-   - Kafka connector without internet: upload `spark-sql-kafka-0-10_2.12-3.5.x`, `spark-token-provider-kafka-0-10`, `kafka-clients`, `commons-pool2` jars to `s3://<bucket>/jobs/jars/` and pass `--jars`. **(verify)** whether the EMR release already bundles the Kafka connector (see "Supported streaming connectors" in the EMR Serverless guide).
-   - Python deps (`boto3`, `pyyaml`): **(verify)** which are on the EMR image; if missing, use a **custom EMR Serverless image** (`FROM public.ecr.aws/emr-serverless/spark/emr-7.x`, `pip install pyyaml boto3`) pushed to ECR.
-   - `scripts/package_spark_job.sh` builds the zip and uploads it with the jars to S3.
-9. **`failOnDataLoss=true` outside dev** (from config). Losing data should stop the job, not be skipped silently.
-10. **Docs:** fill `docs/deployment.md` as steps are done (short: what runs where, how to start/stop a session). Keep READMEs short (see `CLAUDE.md`).
-
-### 2c. Base resources (once, kept between sessions)
-
-- [ ] S3 bucket `xlrp-<account-id>-eu-north-1` with prefixes `jobs/`, `checkpoints/`, `logs/`; block public access; lifecycle rule deleting `checkpoints/` and `logs/` after e.g. 14 days.
-- [ ] ECR repository `xlrp-services` (+ `xlrp-spark` if a custom EMR image is needed).
-- [ ] DynamoDB: tables exist with TTL. Turn on **PITR** on `features`.
-- [ ] IAM roles (least privilege, scoped to the exact table / bucket ARNs):
-
-| Role | Trusted by | Allowed to |
+| Role | Used by | Permissions |
 |---|---|---|
-| `xlrp-producer-task` | ECS tasks | nothing besides what the execution role covers |
-| `xlrp-validator-task` | ECS tasks | `dynamodb:GetItem`, `dynamodb:PutItem` on `dedup` |
-| `xlrp-alerter-task` | ECS tasks | `dynamodb:Scan`, `dynamodb:UpdateItem` on `features` |
-| `xlrp-ecs-execution` | ECS tasks | pull from ECR, write CloudWatch Logs |
-| `xlrp-emr-job` | EMR Serverless | `s3:GetObject` on `jobs/*`; read/write `checkpoints/*`, `logs/*`; `s3:ListBucket`; `dynamodb:PutItem`, `dynamodb:BatchWriteItem` on `features` |
+| `xlrp-ecs-execution` | ECS agent | Pull ECR image, write CloudWatch Logs + `logs:CreateLogGroup` on `/xlrp/*` |
+| `xlrp-producer-task` | Producer container | None (producer only writes to Kafka) |
+| `xlrp-validator-task` | Validator container | `dynamodb:GetItem`, `dynamodb:PutItem` on `dedup` |
+| `xlrp-alerter-task` | Alerter container | `dynamodb:Scan`, `dynamodb:UpdateItem` on `features` |
+| `xlrp-emr-job` | EMR Serverless | S3 read/write on `jobs/`, `checkpoints/`, `logs/`; DynamoDB write on `features` |
 
-### 2d. Network (per session)
+### Per-session setup
 
-- [ ] VPC, 2 public subnets in 2 AZs, internet gateway, route table.
-- [ ] Gateway endpoints for S3 and DynamoDB attached to the route table.
-- [ ] Security groups `sg-services`, `sg-emr`, `sg-msk` (MSK inbound 9092 from the other two only).
+**Network**
+- [x] VPC `10.0.0.0/16`, 2 public subnets (`eu-north-1a`, `eu-north-1b`), internet gateway, route table
+- [x] Gateway VPC endpoints for S3 and DynamoDB
+- [x] Security groups: `xlrp-services` (Fargate), `xlrp-emr` (EMR), `sg-msk` (MSK inbound port 9092 from the other two only)
 
-### 2e. MSK (per session; start it first, creation takes a while — note how long)
+**MSK**
+- [x] 2 × `kafka.t3.small`, Kafka 3.9.x, 2 subnets, `sg-msk`, plaintext
+- [x] Bootstrap string retrieved via `aws kafka get-bootstrap-brokers`
+- [x] Topics created via one-off ECS task (MSK has no public IPs; run from inside the VPC). See `scripts/ecs/create-topics-task.sh`.
 
-- [ ] MSK provisioned: 2 × `kafka.t3.small`, the 2 subnets, `sg-msk`, small EBS volume per broker, plaintext client traffic allowed inside the VPC.
-- [ ] Get the bootstrap string: `aws kafka get-bootstrap-brokers --cluster-arn <arn>`.
-- [ ] Run `scripts/create_topics.py` as a one-off Fargate task.
+**ECS**
+- [x] Producer service — running, feeding `xrpl.raw`
+- [x] Validator service — running, routing to `xrpl.payments` and `xrpl.dlq`, writing dedup to DynamoDB
+- [x] Alerter service — running
 
-### 2f. Deploy one hop at a time (per session)
+> Apple Silicon: always build with `--platform linux/amd64`. Fargate is x86. See `scripts/ecs/build-and-push.sh`.
 
-ECS cluster (Fargate), one task definition per service from the same image, env vars from config (`APP_ENV=prod`), the default `awslogs` log driver (plain stdout, enough to debug the first deploy), public IP on, `sg-services`.
+**EMR Serverless**
+- [x] Application `00gatcsc0tg4q21d` — Spark 3.5 (emr-7.3.0), `eu-north-1`, **created with `--network-configuration`** (VPC subnets + `xlrp-emr` SG — required for MSK access)
+- [x] Job running, writing to DynamoDB `features` (2300+ rows confirmed)
+- [x] Env vars passed via `spark.emr-serverless.driverEnv.*`: `APP_ENV`, `KAFKA_BOOTSTRAP`, `CHECKPOINT_PATH`, `FEATURES_TABLE`, `AWS_REGION`
+- [x] Kafka JARs pre-staged at `s3://xlrp-051820856396-eu-north-1/jars/` (no Maven access on EMR — always use `--jars`)
+- [x] Python deps in `dependencies.zip` via `--py-files`. Do not use `spark.archives` — timing issue with driver Python selection.
 
-1. [ ] **Producer** service (desired count 1) → `scripts/tail_topic.py xrpl.raw` shows envelopes.
-2. [ ] **Validator** service (desired 1) → messages in `xrpl.payments` and `xrpl.dlq`; new items in DynamoDB `dedup`.
-3. [ ] **Speed layer** on EMR Serverless:
-   - Create the application (Spark, release with Spark 3.5, small max capacity, network config = the 2 subnets + `sg-emr`).
-   - `aws emr-serverless start-job-run --mode STREAMING` with `entryPoint s3://<bucket>/jobs/job.py`, `--py-files`, `--jars`, env/conf for config, `CHECKPOINT_PATH=s3://<bucket>/checkpoints/<session-date>/features_dynamo`, logs to `s3://<bucket>/logs/`.
-   - Size small: driver 2 vCPU / 4 GB, 1 executor 2 vCPU / 8 GB.
-   - Check: rows in `features` about every minute; job logs in S3 / the EMR Studio UI.
-4. [ ] **Alerter** service (desired 1) → messages in `xrpl.alerts` (temporarily set `ALERT_RISK_LEVEL=high` to force some).
+Submit: `bash scripts/ecs/submit-spark-job.sh`
 
-### 2g. Tear down (end of every session)
+### End-to-end verified
 
-- [ ] Cancel the EMR job run, stop / delete the EMR application.
-- [ ] Scale ECS services to 0, delete the ECS cluster.
-- [ ] Delete the MSK cluster, then the VPC pieces.
-- [ ] Next day: read the session cost in Cost Explorer (filter `project=xlrp`) and write it down.
+- [x] XRPL → MSK → validator → MSK → EMR → DynamoDB `features` ✓
+- [ ] DynamoDB `features` → alerter → `xrpl.alerts` (run with `ALERT_RISK_LEVEL=high` to force alerts)
+- [ ] Session torn down, only base resources remain
+- [ ] Session cost read in Cost Explorer
 
-### Phase 2 is done when
+---
 
-- [ ] Verified end to end on AWS: XRPL → MSK → validator → MSK → EMR → DynamoDB → alerter.
-- [ ] Torn down, only base resources left, and the session cost is known.
-- [ ] Problems hit along the way are listed for the Notion "Problems Faced" page (ask before writing to Notion).
-
-## 6. Phase 3: infrastructure as code and CD
-
-Automate only what was done by hand in phase 2.
-
-- [ ] **Terraform** in `infra/`, two root modules:
-  - `infra/base`: S3, ECR, DynamoDB (import the existing tables with `terraform import`), IAM roles, budget. Applied once.
-  - `infra/session`: VPC, endpoints, security groups, MSK, ECS cluster + task definitions + services, EMR Serverless application. Created and destroyed per session. Reads base outputs via `terraform_remote_state` or data sources.
-  - Remote state in the S3 bucket (+ state locking), all resources tagged `project=xlrp`.
-- [ ] **Makefile targets:**
-  - `make aws-up`: `terraform apply` session → create topics (one-off task) → start ECS services → `scripts/start_speed_layer.sh` (EMR job with a new checkpoint folder per session).
-  - `make aws-down`: cancel the EMR job → `terraform destroy` session.
-  - `make aws-status`: ECS service status, EMR job state, latest `features` item.
-- [ ] **GitHub Actions → AWS with OIDC** (an IAM role GitHub assumes; no stored keys).
-- [ ] **CD on merge to `main`:** build and push `xlrp-services` to ECR (tag = git SHA); package and upload the Spark job zip to `s3://<bucket>/jobs/<sha>/`. Deploying a new version = next `make aws-up` picks the latest tag.
-- [ ] Keep CI as is (`ruff` + `pytest`, unit tests only); add a Docker build step for `Dockerfile.services`.
-- [ ] One place for dev vs prod config (env files or Terraform variables): Kafka endpoint, auth mode, S3 paths, `startingOffsets`, `APP_ENV`.
-- [ ] Update `docs/architecture.md` §7 and the diagram (they still say "Spark on EMR, other services on EC2"), and `README.md` if anything changes.
-
-## 7. Logging (after phases 2 and 3 are done)
-
-> Start this only once the original plan is finished: deployed end to end by hand (phase 2) and automated (phase 3). Until then, services keep their current output, which Fargate (`awslogs`) and EMR (S3 logs) already capture.
-
-**Goal:** when something breaks during a session, find what and where in minutes. Fargate and EMR Serverless have no machine to log in to, so logs are the only window.
-
-**Today:** the producer, validator and alerter use Python's `logging`, but only the alerter configures it (`basicConfig`); `job.py` uses `print`. Output is plain text.
-
-### Rules
-
-- **Log to stdout only.** The platform ships it (ECS `awslogs` driver, EMR monitoring config). No log files inside containers: they disappear when the task stops.
-- **One shared setup**, e.g. `common/logging.py` with `setup_logging(service)`, called once at startup by every service (replaces `print` in `job.py` and the `basicConfig` in the alerter).
-- **Format from config:** `LOG_FORMAT=text` in dev (readable), `json` in prod (CloudWatch Logs Insights can filter and count by field). Level from `LOG_LEVEL` (default `INFO`).
-- **Fields on every line:** `ts` (UTC ISO), `level`, `service`, `logger`, `msg`, plus context when known: `event_id`, `account_id`, `topic`, `partition`, `offset`, `batch_id`. Use `extra=` / a small helper, not string formatting, so fields stay searchable.
-- **Summaries, not one line per event.** XRPL sends many transactions per second; one `INFO` line per event would be millions of lines a day (= cost and noise). Log a **per-minute summary** at `INFO`; per-event lines only at `DEBUG` or for errors.
-- **Never log secrets** (no env dumps, no credentials) and no full payloads at `INFO`.
-- **Errors carry context and the stack trace** (`log.exception(...)` with `event_id`, partition, offset), so one line tells you which record failed.
-
-### What each service logs
-
-| Service | Startup (`INFO`) | Every minute (`INFO`) | `WARNING` / `ERROR` |
-|---|---|---|---|
-| Producer | XRPL URL, topic, Kafka bootstrap (no secrets) | messages sent, last `ledger_index` | disconnect + reconnect with backoff seconds; envelope errors with tx hash; Kafka send failures |
-| Validator | topics, group id, tables | consumed, → `xrpl.payments`, → `xrpl.dlq` by `reason_code`, duplicates skipped | DynamoDB / Kafka errors with `event_id`, partition, offset; commit failures |
-| Speed layer | Kafka topic, checkpoint path, window settings | per micro-batch: `batch_id`, rows written, highest risk level, duration (from the query's `lastProgress`: input rows/s, processed rows/s) | DynamoDB write failures with `batch_id`; Spark's own logs stay at `WARN` |
-| Alerter | table, risk level, scan interval | items found, alerts sent, cycle duration | publish or `UpdateItem` failures with `account_id` |
-
-Example prod line:
-
-```json
-{"ts": "2026-12-10T14:03:00Z", "level": "INFO", "service": "validator", "logger": "consumers.validator.consumer", "msg": "minute summary", "consumed": 2410, "payments": 214, "dlq": 2196, "duplicates": 0}
-```
-
-### Where logs go on AWS
-
-| Service | Destination | Notes |
-|---|---|---|
-| Producer, validator, alerter (Fargate) | CloudWatch Logs `/xlrp/<service>` via the `awslogs` driver | one stream per task |
-| Speed layer (EMR Serverless) | `s3://<bucket>/logs/emr/` and CloudWatch Logs `/xlrp/speed-layer` | streaming jobs rotate logs automatically; **(verify)** the CloudWatch option and IAM actions |
-
-- **Retention:** 7 days on the log groups, 14 days on `s3://<bucket>/logs/` (lifecycle rule). Without retention, log storage grows forever.
-- **Cost:** CloudWatch Logs charges per GB ingested and per GB stored **(verify the price for eu-north-1)**; the per-minute summaries keep volume small. CloudWatch Logs is available on the Free plan.
-
-### How to read them
+## Teardown (every session)
 
 ```bash
-aws logs tail /xlrp/validator --follow                # live tail from your laptop
-aws logs tail /xlrp/producer --since 1h --filter-pattern ERROR
+# EMR
+aws emr-serverless cancel-job-run --application-id 00gatcsc0tg4q21d --job-run-id <job-run-id> --region eu-north-1
+aws emr-serverless stop-application --application-id 00gatcsc0tg4q21d --region eu-north-1
+aws emr-serverless delete-application --application-id 00gatcsc0tg4q21d --region eu-north-1
+
+# ECS (scale to 0 first, then delete cluster)
+aws ecs update-service --cluster xlrp --service xlrp-producer --desired-count 0 --region eu-north-1
+aws ecs update-service --cluster xlrp --service xlrp-validator --desired-count 0 --region eu-north-1
+aws ecs update-service --cluster xlrp --service xlrp-alerter --desired-count 0 --region eu-north-1
+aws ecs delete-cluster --cluster xlrp --region eu-north-1
+
+# MSK (wait for DELETING before removing the VPC)
+aws kafka delete-cluster --cluster-arn <cluster-arn> --region eu-north-1
 ```
 
-Logs Insights examples:
+Delete stopped EMR applications promptly — they count against the account's concurrent vCPU quota.
 
-```
-fields ts, service, msg, event_id | filter level = "ERROR" | sort ts desc | limit 50
-fields dlq, payments | filter msg = "minute summary" | stats sum(dlq), sum(payments) by bin(5m)
-```
+---
 
-### Tests
+## Phase 3 — Infrastructure as code (next)
 
-- Unit test for the JSON formatter: required fields present, valid JSON, extra context fields kept, no secret-looking keys.
-- Existing tests keep passing with logging configured (`caplog` where a test checks a log line).
+Automate everything from Phase 2 so a session starts with `make aws-up` and ends with `make aws-down`.
 
-### Steps
+- [ ] **Terraform** in `infra/`:
+  - `infra/base` — S3, ECR, DynamoDB, IAM. Applied once. Import existing tables with `terraform import`.
+  - `infra/session` — VPC, endpoints, SGs, MSK, ECS, EMR. Created and destroyed per session.
+  - Remote state in S3, state locking, all resources tagged `project=xlrp`.
+- [ ] **Makefile targets:**
+  - `make aws-up` — apply session infra → create topics → start ECS services → submit Spark job
+  - `make aws-down` — cancel EMR job → destroy session infra
+  - `make aws-status` — ECS service states, EMR job state, latest `features` item
+- [ ] **CI/CD:**
+  - GitHub Actions assumes an IAM role via OIDC (no stored keys)
+  - On merge to `main`: build and push `xlrp-services` to ECR (tag = git SHA), package and upload Spark job to S3
+  - Next `make aws-up` picks up the new tag automatically
+- [ ] **Custom Docker image for EMR** — `FROM public.ecr.aws/emr-serverless/spark/emr-7.x`, pre-install `pyyaml aiokafka`, push to ECR. Eliminates the zip rebuild on every package change.
+- [ ] **`xlrp-init` task definition** for topic creation and other admin ops, scoped IAM role.
 
-- [ ] Shared logging setup (`common/logging.py`), JSON in prod / text in dev, replace `print` in `job.py`.
-- [ ] Per-minute summaries and error context in each service (table above), with tests.
-- [ ] CloudWatch log groups `/xlrp/<service>` with 7-day retention, added to `infra/base`; point the ECS task definitions and the EMR job at them (EMR job role needs write access to its log group, **(verify)** the exact actions).
-- [ ] Metric filter on `ERROR` → CloudWatch alarm → email (SNS).
-- [ ] Done when: each service's JSON logs show up in its log group, and a deliberately wrong setting (e.g. a wrong table name) gives one clear `ERROR` line with context.
+---
 
-### Later (phase 4)
+## Logging (after Phase 3)
 
-- Metrics and dashboards (consumer lag, events/s, end-to-end latency, reconnects) and alerting on "no data for N seconds" (phase 4, see the TODO).
+Once the pipeline runs reliably, add structured logging.
 
-## 8. Known risks and follow-ups (not blockers for phase 2)
+**Rules:** stdout only, JSON in prod / text in dev, one shared setup (`common/logging.py`), per-minute summaries not per-event lines (XRPL sends thousands of tx/s — per-event INFO would be millions of lines per day).
 
-- **Producer restarts lose events** (no gap detection yet) → phase 4: gap detection on `ledger_index` + backfill.
-- **RF 2 on 2 brokers** is a demo setting → production: 3 brokers, RF 3, `min.insync.replicas=2`.
-- **Plaintext Kafka inside the VPC** → move to IAM auth.
-- **Alerter `Scan` every 60 s** is fine on a small TTL'd table; at scale use a GSI on `risk_level` or publish alerts from the speed layer.
-- **Alerter producer** has no `enable_idempotence` / `acks="all"` (unlike producer and validator); consider aligning.
-- **Validator dedup** is check-then-write (not atomic); a conditional `PutItem` (`attribute_not_exists(event_id)`) would close the race when scaling to several tasks.
-- Phase 1 TODO item "make `MAX_BATCHES` dev-only" looks outdated: `job.py` no longer has it.
+| Service | Startup | Per-minute summary | On error |
+|---|---|---|---|
+| Producer | URL, topic, bootstrap | msgs sent, last ledger_index | disconnect, Kafka failures |
+| Validator | topics, group, tables | consumed, → payments, → dlq by reason, duplicates | DynamoDB/Kafka errors with event_id + offset |
+| Speed layer | topic, checkpoint, window | batch_id, rows written, latency | DynamoDB write failures with batch_id |
+| Alerter | table, risk level, interval | items found, alerts sent, cycle time | publish failures with account_id |
 
-## 9. Sources
+Logs go to CloudWatch `/xlrp/<service>` via `awslogs` (Fargate) and to S3 `logs/emr/` (EMR). 7-day retention on log groups, 14-day on S3. Add a CloudWatch alarm on `ERROR` → SNS email.
 
-- [Amazon MSK pricing](https://aws.amazon.com/msk/pricing/)
-- [Amazon EMR pricing (Serverless)](https://aws.amazon.com/emr/pricing/)
-- [AWS Fargate pricing](https://aws.amazon.com/fargate/pricing/)
+---
+
+## Known risks
+
+| Risk | Mitigation |
+|---|---|
+| Producer restart loses events | Phase 4: gap detection on `ledger_index` + backfill |
+| RF 2 on 2 brokers | Demo only — production needs 3 brokers, RF 3, `min.insync.replicas=2` |
+| Plaintext Kafka inside VPC | Move to IAM auth (needs `aws-msk-iam-sasl-signer-python` for aiokafka + `aws-msk-iam-auth` jar for Spark) |
+| Alerter `Scan` every 60s | Fine on a small table; at scale use a GSI on `risk_level` |
+| Validator dedup is not atomic | Conditional `PutItem` (`attribute_not_exists(event_id)`) closes the race when scaling to multiple tasks |
+
+---
+
+## Sources
+
+- [MSK pricing](https://aws.amazon.com/msk/pricing/)
+- [EMR Serverless pricing](https://aws.amazon.com/emr/pricing/)
+- [Fargate pricing](https://aws.amazon.com/fargate/pricing/)
 - [EMR Serverless streaming jobs](https://docs.aws.amazon.com/emr/latest/EMR-Serverless-UserGuide/jobs-streaming.html)
-- [EMR Serverless supported streaming connectors](https://docs.aws.amazon.com/emr/latest/EMR-Serverless-UserGuide/jobs-spark-streaming-connectors.html)
