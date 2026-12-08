@@ -1,0 +1,35 @@
+{
+  "family": "xlrp-validator",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "256",
+  "memory": "512",
+  "executionRoleArn": "arn:aws:iam::051820856396:role/xlrp-ecs-execution",
+  "taskRoleArn": "arn:aws:iam::051820856396:role/xlrp-ecs-task",
+  "containerDefinitions": [
+    {
+      "name": "validator",
+      "image": "051820856396.dkr.ecr.eu-north-1.amazonaws.com/xlrp-services:latest",
+      "command": ["python", "-m", "consumers.validator.consumer"],
+      "essential": true,
+      "environment": [
+        {"name": "APP_ENV",         "value": "prod"},
+        {"name": "AWS_REGION",      "value": "eu-north-1"},
+        {"name": "KAFKA_BOOTSTRAP", "value": "b-1.xlrpmsk.jxjxws.c3.kafka.eu-north-1.amazonaws.com:9092,b-2.xlrpmsk.jxjxws.c3.kafka.eu-north-1.amazonaws.com:9092"},
+        {"name": "TOPIC_RAW",       "value": "xrpl.raw"},
+        {"name": "TOPIC_PAYMENTS",  "value": "xrpl.payments"},
+        {"name": "TOPIC_DLQ",       "value": "xrpl.dlq"},
+        {"name": "DEDUP_TABLE",     "value": "dedup"}
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group":         "/xlrp/validator",
+          "awslogs-region":        "eu-north-1",
+          "awslogs-stream-prefix": "validator",
+          "awslogs-create-group":  "true"
+        }
+      }
+    }
+  ]
+}
