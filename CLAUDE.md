@@ -20,6 +20,11 @@ When writing code, walk through the engineering judgment behind it — not just 
 it does, but why this pattern, what breaks in prod if done differently, non-obvious
 tradeoffs. Skip basics, focus on decisions.
 
+### Comments and explanations
+Write in plain, simple language. No jargon without explanation. If a comment needs
+a second read to understand, rewrite it. Aim for the level of someone smart who
+hasn't seen this tool before.
+
 ## Mentor notes
 
 These are the engineering principles to reinforce throughout the project.
