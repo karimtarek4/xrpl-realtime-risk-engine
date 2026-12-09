@@ -20,6 +20,23 @@ aws-up:
 
 # Tear down the session. Leaves base/ (IAM, ECR, DynamoDB) untouched.
 aws-down:
+	@echo "Cancelling running EMR jobs..."
+	@APP_ID=$$(grep EMR_APPLICATION_ID scripts/session-state.env | cut -d= -f2); \
+	aws emr-serverless list-job-runs --application-id $$APP_ID --region eu-north-1 \
+		--states RUNNING PENDING SCHEDULED \
+		--query 'jobRuns[*].jobRunId' --output text | \
+	tr '\t' '\n' | grep -v '^$$' | \
+	while read JOB_ID; do \
+		echo "Cancelling $$JOB_ID..."; \
+		aws emr-serverless cancel-job-run --application-id $$APP_ID --job-run-id $$JOB_ID --region eu-north-1 --output none; \
+	done || true
+	@echo "Waiting for jobs to cancel..."
+	@sleep 15
+	@echo "Stopping EMR application..."
+	@APP_ID=$$(grep EMR_APPLICATION_ID scripts/session-state.env | cut -d= -f2); \
+	aws emr-serverless stop-application --application-id $$APP_ID --region eu-north-1 || true
+	@echo "Waiting for EMR application to stop..."
+	@sleep 30
 	terraform -chdir=infra/session destroy -auto-approve
 
 # Build the Docker image and push it to ECR.
