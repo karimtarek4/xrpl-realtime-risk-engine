@@ -32,6 +32,7 @@ data "aws_iam_role" "ecs_execution" { name = "xlrp-ecs-execution" }
 data "aws_iam_role" "ecs_producer"  { name = "xlrp-ecs-producer" }
 data "aws_iam_role" "ecs_validator" { name = "xlrp-ecs-validator" }
 data "aws_iam_role" "ecs_alerter"   { name = "xlrp-ecs-alerter" }
+data "aws_iam_role" "emr_job"       { name = "xlrp-emr-job" }
 
 # Look up the ECR repository created in base/ — same pattern as IAM roles.
 data "aws_ecr_repository" "services" { name = "xlrp-services" }
