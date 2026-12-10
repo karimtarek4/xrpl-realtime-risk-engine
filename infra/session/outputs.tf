@@ -1,7 +1,7 @@
 # Bootstrap brokers — the hostnames your services connect to when
 # producing or consuming from Kafka. Printed after every terraform apply.
 output "msk_bootstrap_brokers" {
-  description = "MSK plaintext bootstrap broker addresses"
+  description = "MSK plaintext bootstrap broker addresses (VPC-internal, port 9092)"
   value       = aws_msk_cluster.main.bootstrap_brokers
 }
 

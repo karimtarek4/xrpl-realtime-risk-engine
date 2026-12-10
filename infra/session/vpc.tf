@@ -160,11 +160,11 @@ resource "aws_security_group" "msk" {
   vpc_id      = aws_vpc.main.id
 
   ingress {
-    description = "Kafka plaintext"
+    description = "Kafka plaintext - VPC internal + bastion"
     from_port   = 9092
     to_port     = 9092
     protocol    = "tcp"
-    cidr_blocks = [aws_vpc.main.cidr_block] # 10.0.0.0/16 — VPC only
+    cidr_blocks = [aws_vpc.main.cidr_block]
   }
 
   egress {
@@ -189,7 +189,7 @@ resource "aws_security_group" "emr" {
   vpc_id      = aws_vpc.main.id
 
   egress {
-    description = "Kafka"
+    description = "Kafka plaintext"
     from_port   = 9092
     to_port     = 9092
     protocol    = "tcp"
@@ -223,7 +223,7 @@ resource "aws_security_group" "ecs" {
   vpc_id      = aws_vpc.main.id
 
   egress {
-    description = "Kafka"
+    description = "Kafka plaintext"
     from_port   = 9092
     to_port     = 9092
     protocol    = "tcp"

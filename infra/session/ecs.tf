@@ -93,6 +93,11 @@ resource "aws_ecs_task_definition" "producer" {
   }])
 
   tags = { project = "xlrp" }
+
+  # Wait for MSK to fully stabilize before planning this task definition.
+  # Without this, bootstrap_brokers_tls is "" during plan if MSK is mid-update,
+  # causing a "provider produced inconsistent final plan" error at apply time.
+  depends_on = [aws_msk_cluster.main]
 }
 
 resource "aws_ecs_service" "producer" {
@@ -157,7 +162,8 @@ resource "aws_ecs_task_definition" "validator" {
     }
   }])
 
-  tags = { project = "xlrp" }
+  tags      = { project = "xlrp" }
+  depends_on = [aws_msk_cluster.main]
 }
 
 resource "aws_ecs_service" "validator" {
@@ -222,7 +228,8 @@ resource "aws_ecs_task_definition" "alerter" {
     }
   }])
 
-  tags = { project = "xlrp" }
+  tags      = { project = "xlrp" }
+  depends_on = [aws_msk_cluster.main]
 }
 
 resource "aws_ecs_service" "alerter" {

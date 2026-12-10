@@ -25,14 +25,16 @@ resource "aws_msk_cluster" "main" {
         volume_size = 20 # GB per broker — holds message data until retention expires
       }
     }
+
   }
 
-  # Plaintext only — no TLS. Fine for a private VPC where the network
-  # itself is the security boundary. TLS adds latency and cert management.
+  # Plaintext for client traffic — the VPC is the security boundary, and
+  # ECS/EMR both sit inside it. Broker-to-broker replication still runs over
+  # TLS via in_cluster = true.
   encryption_info {
     encryption_in_transit {
       client_broker = "PLAINTEXT"
-      in_cluster    = true # broker-to-broker traffic is still encrypted
+      in_cluster    = true
     }
   }
 

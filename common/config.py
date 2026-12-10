@@ -37,7 +37,6 @@ def _require(name: str, default: str | None = None) -> str:
 # ── Kafka ─────────────────────────────────────────────────────────────────────
 
 KAFKA_BOOTSTRAP = _require("KAFKA_BOOTSTRAP", "localhost:9092")
-KAFKA_SECURITY_PROTOCOL = os.getenv("KAFKA_SECURITY_PROTOCOL", "PLAINTEXT")
 
 # ── Topics ────────────────────────────────────────────────────────────────────
 

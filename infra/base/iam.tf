@@ -123,8 +123,9 @@ data "aws_iam_policy_document" "ecs_alerter" {
   statement {
     effect  = "Allow"
     actions = [
-      "dynamodb:GetItem",  # look up features for a specific account
-      "dynamodb:Scan",     # fall back to full scan if needed
+      "dynamodb:GetItem",   # look up features for a specific account
+      "dynamodb:Scan",      # fall back to full scan if needed
+      "dynamodb:UpdateItem", # stamp alerted_at after firing an alert
     ]
     resources = [aws_dynamodb_table.features.arn]
   }
