@@ -110,52 +110,68 @@ Submit: `bash scripts/ecs/submit-spark-job.sh`
 ### End-to-end verified
 
 - [x] XRPL → MSK → validator → MSK → EMR → DynamoDB `features` ✓
-- [ ] DynamoDB `features` → alerter → `xrpl.alerts` (run with `ALERT_RISK_LEVEL=high` to force alerts)
-- [ ] Session torn down, only base resources remain
-- [ ] Session cost read in Cost Explorer
+- [x] DynamoDB `features` → alerter → `xrpl.alerts` (alerter runs cleanly, publishes on threshold hit)
+- [x] Session torn down via `make aws-down`, only base resources remain
+- [x] Session cost confirmed in Cost Explorer
 
 ---
 
-## Teardown (every session)
+## Phase 3 — Infrastructure as code (in progress)
+
+Automate everything from Phase 2 so a session starts with `make aws-up` and ends with `make aws-down`.
+
+### Done
+
+- [x] **Terraform** in `infra/`:
+  - `infra/bootstrap` — S3 state bucket (local state, run once before anything else).
+  - `infra/base` — ECR, DynamoDB tables (`features`, `dedup`), all IAM roles. Applied once.
+  - `infra/session` — VPC + endpoints + security groups + MSK + ECS cluster/tasks/services + EMR Serverless application. Created and destroyed per session.
+  - Remote state in S3 (`xlrp-tfstate-*` bucket), all resources tagged `project=xlrp`.
+- [x] **Makefile targets:**
+  - `make aws-bootstrap` / `make aws-base` — one-time setup
+  - `make aws-up` — provision session infra + write `scripts/session-state.env` + create Kafka topics via one-off ECS task
+  - `make aws-down` — cancel EMR jobs + stop EMR app + destroy session infra
+  - `make aws-push` — build Docker image for linux/amd64 and push to ECR + stage Kafka JARs to S3
+  - `make aws-upload-spark` — package Spark job + upload `job.py` and `dependencies.zip` to S3
+  - `make aws-deploy` — `aws-push` + `aws-upload-spark` + `aws-redeploy` (force new ECS deployment)
+  - `make aws-submit` — submit Spark streaming job to EMR
+  - `make aws-status` — ECS/MSK/EMR health in one table
+  - `make aws-logs` — tail latest EMR driver stderr from S3
+
+### Remaining
+
+- [ ] **CI/CD:**
+  - GitHub Actions assumes an IAM role via OIDC (no stored keys)
+  - On merge to `main`: build and push `xlrp-services` to ECR (tag = git SHA), package and upload Spark job to S3
+  - Flip ECR back to `IMMUTABLE` once `:latest` is no longer used
+  - Next `make aws-up` picks up the new tag automatically
+- [ ] **Custom Docker image for EMR** — `FROM public.ecr.aws/emr-serverless/spark/emr-7.x`, pre-install `pyyaml aiokafka`, push to ECR. Eliminates the `dependencies.zip` rebuild on every package change.
+- [ ] **`xlrp-init` task definition** — generalize `create-topics-task` into a reusable admin runner with a scoped IAM role (topic ops, dedup wipes, feature backfills).
+
+---
+
+## Teardown reference (manual fallback)
+
+`make aws-down` handles this automatically. Manual steps below in case Terraform state is lost.
 
 ```bash
 # EMR
-aws emr-serverless cancel-job-run --application-id 00gatcsc0tg4q21d --job-run-id <job-run-id> --region eu-north-1
-aws emr-serverless stop-application --application-id 00gatcsc0tg4q21d --region eu-north-1
-aws emr-serverless delete-application --application-id 00gatcsc0tg4q21d --region eu-north-1
+APP_ID=$(grep EMR_APPLICATION_ID scripts/session-state.env | cut -d= -f2)
+aws emr-serverless list-job-runs --application-id $APP_ID --region eu-north-1 \
+  --states RUNNING PENDING SCHEDULED --query 'jobRuns[*].jobRunId' --output text | \
+  xargs -I {} aws emr-serverless cancel-job-run --application-id $APP_ID --job-run-id {} --region eu-north-1
+aws emr-serverless stop-application --application-id $APP_ID --region eu-north-1
 
-# ECS (scale to 0 first, then delete cluster)
-aws ecs update-service --cluster xlrp --service xlrp-producer --desired-count 0 --region eu-north-1
-aws ecs update-service --cluster xlrp --service xlrp-validator --desired-count 0 --region eu-north-1
-aws ecs update-service --cluster xlrp --service xlrp-alerter --desired-count 0 --region eu-north-1
-aws ecs delete-cluster --cluster xlrp --region eu-north-1
+# ECS (scale to 0 first, then delete)
+for svc in xlrp-producer xlrp-validator xlrp-alerter; do
+  aws ecs update-service --cluster xlrp --service $svc --desired-count 0 --region eu-north-1
+done
 
-# MSK (wait for DELETING before removing the VPC)
+# MSK
 aws kafka delete-cluster --cluster-arn <cluster-arn> --region eu-north-1
 ```
 
 Delete stopped EMR applications promptly — they count against the account's concurrent vCPU quota.
-
----
-
-## Phase 3 — Infrastructure as code (next)
-
-Automate everything from Phase 2 so a session starts with `make aws-up` and ends with `make aws-down`.
-
-- [ ] **Terraform** in `infra/`:
-  - `infra/base` — S3, ECR, DynamoDB, IAM. Applied once. Import existing tables with `terraform import`.
-  - `infra/session` — VPC, endpoints, SGs, MSK, ECS, EMR. Created and destroyed per session.
-  - Remote state in S3, state locking, all resources tagged `project=xlrp`.
-- [ ] **Makefile targets:**
-  - `make aws-up` — apply session infra → create topics → start ECS services → submit Spark job
-  - `make aws-down` — cancel EMR job → destroy session infra
-  - `make aws-status` — ECS service states, EMR job state, latest `features` item
-- [ ] **CI/CD:**
-  - GitHub Actions assumes an IAM role via OIDC (no stored keys)
-  - On merge to `main`: build and push `xlrp-services` to ECR (tag = git SHA), package and upload Spark job to S3
-  - Next `make aws-up` picks up the new tag automatically
-- [ ] **Custom Docker image for EMR** — `FROM public.ecr.aws/emr-serverless/spark/emr-7.x`, pre-install `pyyaml aiokafka`, push to ECR. Eliminates the zip rebuild on every package change.
-- [ ] **`xlrp-init` task definition** for topic creation and other admin ops, scoped IAM role.
 
 ---
 
