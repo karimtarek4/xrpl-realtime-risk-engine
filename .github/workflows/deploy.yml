@@ -21,13 +21,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Exchanges the GitHub JWT for AWS temporary credentials (STS
-      # AssumeRoleWithWebIdentity). After this step every `aws` call in the
-      # job runs as `xlrp-github-deploy`. Credentials expire with the job.
-      #
-      # vars.AWS_ROLE_ARN and vars.AWS_REGION are repository variables:
-      #   Settings → Secrets and variables → Actions → Variables
-      # No AWS account IDs or region names hardcoded in this file.
+      # Prints the JWT claims GitHub is about to send. Lets us see the exact
+      # sub/aud values that the AWS trust policy needs to match. Remove after
+      # OIDC is confirmed working.
+      - name: Debug OIDC token claims
+        run: |
+          echo "Role ARN we will try to assume: ${{ vars.AWS_ROLE_ARN }}"
+          echo "Region: ${{ vars.AWS_REGION }}"
+          IDTOKEN=$(curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
+          echo ""
+          echo "Decoded JWT claims:"
+          echo "$IDTOKEN" | cut -d. -f2 | base64 -d 2>/dev/null | jq .
+
       - name: Assume AWS role via OIDC
         uses: aws-actions/configure-aws-credentials@v4
         with:
