@@ -1,0 +1,34 @@
+{
+  "family": "xlrp-alerter",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "256",
+  "memory": "512",
+  "executionRoleArn": "arn:aws:iam::051820856396:role/xlrp-ecs-execution",
+  "taskRoleArn": "arn:aws:iam::051820856396:role/xlrp-ecs-task",
+  "containerDefinitions": [
+    {
+      "name": "alerter",
+      "image": "051820856396.dkr.ecr.eu-north-1.amazonaws.com/xlrp-services:latest",
+      "command": ["python", "-m", "risk_engine.alerter"],
+      "essential": true,
+      "environment": [
+        {"name": "APP_ENV",           "value": "prod"},
+        {"name": "AWS_REGION",        "value": "eu-north-1"},
+        {"name": "KAFKA_BOOTSTRAP",   "value": "b-1.xlrpmsk.jxjxws.c3.kafka.eu-north-1.amazonaws.com:9092,b-2.xlrpmsk.jxjxws.c3.kafka.eu-north-1.amazonaws.com:9092"},
+        {"name": "TOPIC_ALERTS",      "value": "xrpl.alerts"},
+        {"name": "FEATURES_TABLE",    "value": "features"},
+        {"name": "ALERT_RISK_LEVEL",  "value": "critical"}
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group":         "/xlrp/alerter",
+          "awslogs-region":        "eu-north-1",
+          "awslogs-stream-prefix": "alerter",
+          "awslogs-create-group":  "true"
+        }
+      }
+    }
+  ]
+}

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """Layer 3: Supervisor. Reconnect with exponential backoff after stream disconnects.
 
 `supervise_stream()` wraps `stream_messages()` (Layer 2). On disconnect, it waits with

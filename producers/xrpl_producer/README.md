@@ -72,16 +72,19 @@ async with KafkaProducerSink("localhost:9092") as sink:
 
 ## Experiments
 
-Runnable scripts in `experiments/xrpl_producer_sink/`:
+Runnable scripts in `producers/experiments/xrpl_producer_sink/`:
 
 | Script | What it does |
 |---|---|
-| `file_demo.py` | Feed `demo_input.jsonl` through the full pipeline to a file (no network) |
+| `file_demo.py` | Feed a local JSONL file through the full pipeline to a file sink (no network) |
 | `xrpl_to_file.py` | Connect to live XRPL, write envelopes to a file |
 | `xrpl_to_kafka.py` | Connect to live XRPL, publish envelopes to `xrpl.raw` |
 
 ```bash
-# Run from the experiments directory
+make producer                    # infinite stream (shortcut)
+
+# or run directly from the experiments directory:
+cd producers/experiments/xrpl_producer_sink
 python xrpl_to_kafka.py          # infinite stream
 python xrpl_to_kafka.py 50       # stop after 50 messages
 ```

@@ -1,0 +1,31 @@
+{
+  "family": "xlrp-producer",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "256",
+  "memory": "512",
+  "executionRoleArn": "arn:aws:iam::051820856396:role/xlrp-ecs-execution",
+  "containerDefinitions": [
+    {
+      "name": "producer",
+      "image": "051820856396.dkr.ecr.eu-north-1.amazonaws.com/xlrp-services:latest",
+      "command": ["python", "-m", "producers.xrpl_producer"],
+      "essential": true,
+      "environment": [
+        {"name": "APP_ENV",         "value": "prod"},
+        {"name": "AWS_REGION",      "value": "eu-north-1"},
+        {"name": "KAFKA_BOOTSTRAP", "value": "b-1.xlrpmsk.jxjxws.c3.kafka.eu-north-1.amazonaws.com:9092,b-2.xlrpmsk.jxjxws.c3.kafka.eu-north-1.amazonaws.com:9092"},
+        {"name": "TOPIC_RAW",       "value": "xrpl.raw"}
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group":         "/xlrp/producer",
+          "awslogs-region":        "eu-north-1",
+          "awslogs-stream-prefix": "producer",
+          "awslogs-create-group":  "true"
+        }
+      }
+    }
+  ]
+}

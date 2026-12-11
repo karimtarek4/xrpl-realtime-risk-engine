@@ -26,5 +26,16 @@ venv/
 # OS
 .DS_Store
 
+# Build output
+dist/
+
 # Secrets
 .env
+scripts/session-state.env
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfplan
+crash.log

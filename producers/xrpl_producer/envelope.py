@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """Layer 1: wrap one XRPL transaction message in our envelope.
 
 Pure function: no network, no Kafka, no clock. The caller passes in `received_at`
