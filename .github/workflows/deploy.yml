@@ -21,19 +21,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Prints the JWT claims GitHub is about to send. Lets us see the exact
-      # sub/aud values that the AWS trust policy needs to match. Remove after
-      # OIDC is confirmed working.
-      - name: Debug OIDC token claims
-        run: |
-          echo "Role ARN we will try to assume: ${{ vars.AWS_ROLE_ARN }}"
-          echo "Region: ${{ vars.AWS_REGION }}"
-          IDTOKEN=$(curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
-          echo ""
-          echo "Decoded JWT claims:"
-          echo "$IDTOKEN" | cut -d. -f2 | base64 -d 2>/dev/null | jq .
-
       - name: Assume AWS role via OIDC
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -59,9 +46,9 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      # Builds for linux/amd64 (Fargate is x86) and pushes two tags from the
-      # same manifest: :latest for the current ECS task defs, :<sha> so we
-      # can roll forward and back by commit once ECR flips back to IMMUTABLE.
+      # Builds for linux/amd64 (Fargate is x86) and pushes exactly one tag:
+      # the git commit SHA. No :latest — every image is permanently tied to
+      # one commit, which is what ECR IMMUTABLE enforces.
       - name: Build and push image to ECR
         uses: docker/build-push-action@v6
         with:
@@ -70,9 +57,7 @@ jobs:
           platforms: linux/amd64
           provenance: false
           push: true
-          tags: |
-            ${{ steps.aws.outputs.ecr_repo }}:latest
-            ${{ steps.aws.outputs.ecr_repo }}:${{ github.sha }}
+          tags: ${{ steps.aws.outputs.ecr_repo }}:${{ github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -87,24 +72,51 @@ jobs:
           aws s3 cp dist/job.py            s3://${{ steps.aws.outputs.s3_bucket }}/jobs/job.py
           aws s3 cp dist/dependencies.zip  s3://${{ steps.aws.outputs.s3_bucket }}/jobs/dependencies.zip
 
-      # Cluster and service names live in /xlrp/ecs-* SSM parameters, which
-      # Terraform writes in infra/session on `make aws-up` and destroys on
-      # `make aws-down`. If the session is down the parameters don't exist —
-      # the step logs that and exits 0 so the job stays green. The image is
-      # already in ECR and the next `make aws-up` picks it up on cold start.
-      - name: Force ECS redeploy (skip if no session)
+      # Register a new task definition revision per service with the new :<sha>
+      # image baked in, then point the service at the new revision. ECS does
+      # a rolling restart onto the new revision.
+      #
+      # Session can be down (ECS cluster / services destroyed by make aws-down).
+      # In that case SSM params don't exist and we skip — the new image is
+      # already in ECR; the next make aws-up picks it up.
+      - name: Register new task defs and deploy
         run: |
           set -e
           CLUSTER=$(aws ssm get-parameter --name /xlrp/ecs-cluster --query Parameter.Value --output text 2>/dev/null) || {
-            echo "No active session (SSM /xlrp/ecs-cluster not found) — skipping redeploy."
+            echo "No active session (SSM /xlrp/ecs-cluster not found) — skipping deploy."
             exit 0
           }
           SERVICES=$(aws ssm get-parameter --name /xlrp/ecs-services --query Parameter.Value --output text)
+          IMAGE="${{ steps.aws.outputs.ecr_repo }}:${{ github.sha }}"
+
           for svc in $SERVICES; do
+            echo "=== $svc ==="
+
+            # 1. Read the current task definition
+            CURRENT=$(aws ecs describe-task-definition \
+              --task-definition "$svc" \
+              --query taskDefinition)
+
+            # 2. Swap the image for the new :<sha> and strip AWS-populated
+            #    fields that register-task-definition won't accept as input
+            NEW=$(echo "$CURRENT" | jq --arg img "$IMAGE" '
+              .containerDefinitions[0].image = $img |
+              del(.taskDefinitionArn, .revision, .status, .requiresAttributes,
+                  .compatibilities, .registeredAt, .registeredBy,
+                  .enableFaultInjection)
+            ')
+
+            # 3. Register as a new revision
+            NEW_ARN=$(aws ecs register-task-definition \
+              --cli-input-json "$NEW" \
+              --query 'taskDefinition.taskDefinitionArn' \
+              --output text)
+            echo "Registered: $NEW_ARN"
+
+            # 4. Point the service at it
             aws ecs update-service \
               --cluster "$CLUSTER" \
               --service "$svc" \
-              --force-new-deployment \
-              --region ${{ vars.AWS_REGION }} \
+              --task-definition "$NEW_ARN" \
               --query 'service.serviceName' --output text
           done
